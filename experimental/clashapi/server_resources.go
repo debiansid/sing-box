@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing-box/common/interrupt"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing/common"
 	E "github.com/sagernet/sing/common/exceptions"
@@ -70,7 +71,7 @@ func (s *Server) downloadExternalUI(ctx context.Context) error {
 		},
 	}
 	defer httpClient.CloseIdleConnections()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
+	request, err := http.NewRequestWithContext(interrupt.ContextWithIsResourceDownload(ctx, true), http.MethodGet, downloadURL, nil)
 	if err != nil {
 		return err
 	}
