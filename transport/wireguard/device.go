@@ -39,6 +39,7 @@ type DeviceOptions struct {
 	MTU             uint32
 	Address         []netip.Prefix
 	AllowedAddress  []netip.Prefix
+	OnSystemPacket  func()
 }
 
 func NewDevice(options DeviceOptions) (Device, error) {
