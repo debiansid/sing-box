@@ -210,6 +210,6 @@ replace github.com/sagernet/sing-anytls => github.com/reF1nd/sing-anytls v0.0.0-
 
 replace github.com/sagernet/sing-snell => github.com/reF1nd/sing-snell v0.0.0-20261203075542-b932e92962e3
 
-replace github.com/sagernet/quic-go => github.com/reF1nd/quic-go v0.66.0-sing-box-mod.1.0.20261203041424-e431e8ea17bd
+replace github.com/sagernet/quic-go => github.com/reF1nd/quic-go v0.66.0-sing-box-mod.1.0.20261203041602-a552febaf4b9
 
 replace github.com/sagernet/sing-quic => github.com/reF1nd/sing-quic v0.7.2-0.20261203041825-8f23a3b8bd8f
