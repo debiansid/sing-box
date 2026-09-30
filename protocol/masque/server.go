@@ -43,21 +43,31 @@ var (
 
 type ServerEndpoint struct {
 	endpointBase
-	ctx            context.Context
-	dnsRouter      adapter.DNSRouter
-	listener       *listener.Listener
-	httpServer     *http.Server
-	tlsConfig      tls.ServerConfig
-	http3          bool
-	quicOptions    option.QUICOptions
-	server         *masque.Server
-	deviceOptions  *device.Options
-	device         device.Device
-	localAddresses []netip.Prefix
-	started        atomic.Bool
+	ctx                 context.Context
+	dnsRouter           adapter.DNSRouter
+	listener            *listener.Listener
+	httpServer          *http.Server
+	tlsConfig           tls.ServerConfig
+	http3               bool
+	quicOptions         option.QUICOptions
+	h3CongestionControl option.H3CongestionControl
+	server              *masque.Server
+	deviceOptions       *device.Options
+	device              device.Device
+	localAddresses      []netip.Prefix
+	started             atomic.Bool
 }
 
 func NewServerEndpoint(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.MASQUEServerEndpointOptions) (adapter.Endpoint, error) {
+	if err := options.TCPCongestionControl.Validate(); err != nil {
+		return nil, err
+	}
+	if err := options.H3CongestionControl.Validate(options.Versions(), true); err != nil {
+		return nil, err
+	}
+	if options.H3CongestionControl != "" && http.ConfigureHTTP3ListenerFunc == nil {
+		return nil, E.New("h3_congestion_control requires QUIC support in this build")
+	}
 	if options.MTU == 0 {
 		options.MTU = masque.DefaultMTU
 	}
@@ -83,11 +93,12 @@ func NewServerEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 			system:  options.System,
 			network: service.FromContext[adapter.NetworkManager](ctx),
 		},
-		ctx:            ctx,
-		dnsRouter:      service.FromContext[adapter.DNSRouter](ctx),
-		http3:          serveHTTP3,
-		quicOptions:    options.HTTP3Options,
-		localAddresses: options.Address,
+		ctx:                 ctx,
+		dnsRouter:           service.FromContext[adapter.DNSRouter](ctx),
+		http3:               serveHTTP3,
+		quicOptions:         options.HTTP3Options,
+		h3CongestionControl: options.H3CongestionControl,
+		localAddresses:      options.Address,
 	}
 	server, err := masque.NewServer(masque.ServerOptions{
 		Context:         ctx,
@@ -176,7 +187,7 @@ func (s *ServerEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) e
 		}
 		scope.Add(s.listener.Close)
 		if s.http3 {
-			http3Server, listenErr := s.httpServer.ListenHTTP3(s.ctx, s.logger, s.listener, nil, s.tlsConfig, s.quicOptions)
+			http3Server, listenErr := s.httpServer.ListenHTTP3(s.ctx, s.logger, s.listener, nil, s.tlsConfig, s.quicOptions, s.h3CongestionControl)
 			if listenErr != nil {
 				return listenErr
 			}
