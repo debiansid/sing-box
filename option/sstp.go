@@ -7,14 +7,15 @@ import (
 )
 
 type SSTPEndpointOptions struct {
-	System       bool                       `json:"system,omitempty"`
-	Name         string                     `json:"name,omitempty"`
-	MTU          uint32                     `json:"mtu,omitempty"`
-	UDPMapping   UDPNATBehavior             `json:"udp_mapping,omitempty"`
-	UDPFiltering UDPNATBehavior             `json:"udp_filtering,omitempty"`
-	UDPNATMax    uint32                     `json:"udp_nat_max,omitempty"`
-	AuthMethods  badoption.Listable[string] `json:"auth_methods,omitempty" enum:"mschapv2,eap-mschapv2,peap,mschap,chap,pap,eap-tls,eap-md5"`
-	MPPE         bool                       `json:"mppe,omitempty"`
+	System               bool                       `json:"system,omitempty"`
+	Name                 string                     `json:"name,omitempty"`
+	MTU                  uint32                     `json:"mtu,omitempty"`
+	TCPCongestionControl TCPCongestionControl       `json:"tcp_congestion_control,omitempty" enum:"reno,cubic,bbr"`
+	UDPMapping           UDPNATBehavior             `json:"udp_mapping,omitempty"`
+	UDPFiltering         UDPNATBehavior             `json:"udp_filtering,omitempty"`
+	UDPNATMax            uint32                     `json:"udp_nat_max,omitempty"`
+	AuthMethods          badoption.Listable[string] `json:"auth_methods,omitempty" enum:"mschapv2,eap-mschapv2,peap,mschap,chap,pap,eap-tls,eap-md5"`
+	MPPE                 bool                       `json:"mppe,omitempty"`
 }
 
 type SSTPClientEndpointOptions struct {
