@@ -39,7 +39,15 @@ eBPF 入站透明接管选中的本机或下游 TCP/UDP 流量。
     "include_package": [],
     "exclude_package": [],
     "bypass_port": [],
-    "bypass_port_range": []
+    "bypass_port_range": [],
+    "vpn_server_bypass": {
+      "enabled": true,
+      "network": [],
+      "ip_cidr": [],
+      "port": [],
+      "port_range": [],
+      "vpn_interface_address": []
+    }
   },
   "shared": {
     "enabled": true,
@@ -217,6 +225,75 @@ UID 需要绕过的 Android 包名，仅 Android。
 
 需要绕过的目标端口范围，格式为包含两端的 `start:end`。
 
+#### local.vpn_server_bypass
+
+可选门控，用于本机上运行的外部 VPN 客户端的服务器地址（例如 IKEv2/IPsec、
+WireGuard 或 OpenVPN 应用）。它不是出站选择器，也与 sing-box
+[endpoint](/zh/configuration/endpoint/) 无关。
+
+```json
+"vpn_server_bypass": {
+  "enabled": true,
+  "network": ["tcp", "udp"],
+  "ip_cidr": ["203.0.113.0/24"],
+  "port": [500, 4500],
+  "port_range": [],
+  "vpn_interface_address": ["10.8.0.0/16"]
+}
+```
+
+必须显式将 `local.data_plane` 设为 `socket_assign`；启用此选项绝不会隐式更改本机数据面。
+配置 `cgroup`、`cgroup_path` 或禁用本机接管均为无效配置。
+
+在 VPN 就绪前，匹配的流量会强制进入常规 Router；就绪后则在本地 TC 原生绕过。
+当流量的目标地址在 `ip_cidr` 中**且**端口在 `port`/`port_range` 中时匹配；
+两个集合按笛卡尔积组合生效。FakeIP 与 DNS 处理维持既有优先级（仅在 `dns_mode` 为
+`respect_policy` 时端口 53 条目才生效，否则记录告警）。该门控本身优先于 UID/包名及其他绕过策略：
+就绪前即使是被排除的应用，匹配流量也会被接管；就绪后即使是被包含的应用，匹配流量也会
+被绕过。未匹配流量与 shared 策略保持原样。
+
+就绪状态变化不会中断已建立的连接：TCP 连接沿用其 SYN 发出时决定的路径直至关闭，只有新
+的 TCP 连接遵循新状态；sing-box 启动前已建立的 TCP 连接保持原生路径。UDP 按每个数据包的当前状态判定，因此就绪后 UDP 隧道会迁移到原生
+路径，服务器会看到新的源地址与端口；IKEv2 NAT-T 与 WireGuard 能处理这种变化。
+
+##### network
+
+`tcp`、`udp` 或两者。省略时使用入站 `network` 已启用的协议；显式指定入站未启用的协议
+为无效配置。
+
+##### ip_cidr
+
+==必填==
+
+VPN 服务器目标地址前缀。拒绝默认路由（`0.0.0.0/0`、`::/0`）。
+
+##### port
+
+VPN 服务器目标端口。`port` 与 `port_range` 至少填写一项。
+
+##### port_range
+
+VPN 服务器目标端口范围，格式为包含两端的 `start:end`。端口数乘以启用的协议数不得超过
+4096 条。
+
+##### vpn_interface_address
+
+分配给 VPN 隧道接口的地址前缀。设置后，只有持有其中某个前缀内地址的 `tun*` 或
+`ipsec*` 接口才会计入就绪判定。建议在 Android 上设置：防火墙、广告拦截等 VpnService
+应用同样会创建 `tun*` 接口，Wi-Fi 通话会创建 `ipsec*` 隧道，否则它们都可能让门控进入
+就绪状态。
+
+##### 就绪判定
+
+合格的 VPN 是处于 UP 状态、拥有全局单播地址（设置了 `vpn_interface_address` 时需
+匹配）且非 sing-box 自身的 `tun*` 或 `ipsec*` 接口。TUN 接口在首次采样后出现 RX/TX
+增长即就绪，按名称与 ifindex 标识，并在接口存在期间保持就绪；IPsec 接口在存在非 local
+表的单播默认路由时就绪。当没有合格接口就绪时清除 READY。
+
+网络事件（链路、地址与路由变化）会重新评估就绪状态；仅当仍有等待流量的 TUN 候选接口时
+才每秒轮询一次数据包计数。此特性只更新 READY 控制位。Core 套接字保留现有的
+underlying/protect 和自绕过路径；普通 VPN 载荷流量不会被此特性全局 protect 或打标。
+
 #### shared
 
 下游接管选项。
@@ -313,6 +390,7 @@ MAC 与 CIDR include 列表为或关系，无需同时满足。
 
 使用 `sing-box tools ebpf status` 执行不挂载的能力和对象加载检查，
 使用 `sing-box api ebpf` 查询运行实例。
-后者需要启用 [sing-box API 服务](/zh/configuration/service/api/)。
+后者需要启用 [sing-box API 服务](/zh/configuration/service/api/)；配置了 Clash API 时，
+`GET /ebpf` 提供同等的兼容诊断接口。
 
 命令、运行状态和报告采集方式参阅[问题排查](/zh/manual/misc/ebpf-troubleshooting/)。

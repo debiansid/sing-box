@@ -1452,6 +1452,19 @@
                     }
                   ]
                 },
+                "interface_name": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
                 "interface_address": {
                   "type": "object",
                   "additionalProperties": {
@@ -3841,12 +3854,12 @@
         "ip_cidr": {
           "anyOf": [
             {
-              "$ref": "#/$defs/IPPrefix"
+              "type": "string"
             },
             {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/IPPrefix"
+                "type": "string"
               }
             }
           ]
@@ -3884,12 +3897,12 @@
         "vpn_interface_address": {
           "anyOf": [
             {
-              "$ref": "#/$defs/IPPrefix"
+              "type": "string"
             },
             {
               "type": "array",
               "items": {
-                "$ref": "#/$defs/IPPrefix"
+                "type": "string"
               }
             }
           ]
@@ -9775,6 +9788,19 @@
                 }
               ]
             },
+            "interface_name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
             "interface_address": {
               "type": "object",
               "additionalProperties": {
@@ -10393,6 +10419,19 @@
               ]
             },
             "wifi_bssid": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "interface_name": {
               "anyOf": [
                 {
                   "type": "string"
@@ -16723,6 +16762,19 @@
                   ]
                 },
                 "wifi_bssid": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
+                "interface_name": {
                   "anyOf": [
                     {
                       "type": "string"
