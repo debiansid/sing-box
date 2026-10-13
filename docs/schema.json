@@ -1469,6 +1469,19 @@
                     }
                   ]
                 },
+                "interface_name": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
                 "interface_address": {
                   "type": "object",
                   "additionalProperties": {
@@ -3598,6 +3611,22 @@
         "cgroup_path": {
           "type": "string"
         },
+        "netns_filter": {
+          "type": "boolean"
+        },
+        "bypass_mark": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EBPFMarkMatch"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/EBPFMarkMatch"
+              }
+            }
+          ]
+        },
         "ipv6": {
           "type": "boolean"
         },
@@ -3763,6 +3792,36 @@
         },
         "vpn_server_bypass": {
           "$ref": "#/$defs/EBPFVPNServerBypassOptions"
+        }
+      },
+      "additionalProperties": false
+    },
+    "EBPFMarkMatch": {
+      "type": "object",
+      "properties": {
+        "mark": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            {
+              "type": "string"
+            }
+          ]
+        },
+        "mask": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295
+            },
+            {
+              "type": "string"
+            }
+          ]
         }
       },
       "additionalProperties": false
@@ -12292,6 +12351,19 @@
                 }
               ]
             },
+            "interface_name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
             "interface_address": {
               "type": "object",
               "additionalProperties": {
@@ -12955,6 +13027,19 @@
               ]
             },
             "wifi_bssid": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ]
+            },
+            "interface_name": {
               "anyOf": [
                 {
                   "type": "string"
@@ -19542,6 +19627,19 @@
                   ]
                 },
                 "wifi_bssid": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  ]
+                },
+                "interface_name": {
                   "anyOf": [
                     {
                       "type": "string"
