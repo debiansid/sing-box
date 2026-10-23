@@ -256,6 +256,8 @@ github.com/reF1nd/quic-go v0.66.0-sing-box-mod.1.0.20261203041424-e431e8ea17bd h
 github.com/reF1nd/quic-go v0.66.0-sing-box-mod.1.0.20261203041424-e431e8ea17bd/go.mod h1:kLhxSpLBNhUxQc4aLAR4uuvLp6DMFz15QDlzE7y0hvY=
 github.com/reF1nd/quic-go v0.66.0-sing-box-mod.1.0.20261203041556-57b3f6f70037 h1:WigF5UtNUotrEQ6V5ll+PG2W815IHstXT4X7xOOO8ow=
 github.com/reF1nd/quic-go v0.66.0-sing-box-mod.1.0.20261203041556-57b3f6f70037/go.mod h1:kLhxSpLBNhUxQc4aLAR4uuvLp6DMFz15QDlzE7y0hvY=
+github.com/reF1nd/quic-go v0.66.0-sing-box-mod.1.0.20261203041602-a552febaf4b9 h1:vHMoBVb2BKWeM0w+T32eAIA2S+L759KkhbtYDzrCCTk=
+github.com/reF1nd/quic-go v0.66.0-sing-box-mod.1.0.20261203041602-a552febaf4b9/go.mod h1:kLhxSpLBNhUxQc4aLAR4uuvLp6DMFz15QDlzE7y0hvY=
 github.com/reF1nd/sing v0.9.7-0.20261206123019-d77c46804c5b h1:NeJXanpKO3ExoK/UgKxsL7lR3OTzG1unVNVEfGuwuec=
 github.com/reF1nd/sing v0.9.7-0.20261206123019-d77c46804c5b/go.mod h1:K3Owt3xPhHugvlnlPPxZJ/exXdaJfEPOTNorGk4AXjo=
 github.com/reF1nd/sing-anytls v0.0.0-20261203092544-35fb4d9a68e8 h1:J45R91u14iHtobWW+ltS7VquD6VzYeuXFEG0VBq4628=
