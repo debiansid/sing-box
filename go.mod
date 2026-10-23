@@ -207,3 +207,9 @@ require (
 )
 
 tool github.com/sagernet/sing-ffi/cmd/sing-ffi
+
+replace github.com/sagernet/sing => github.com/reF1nd/sing v0.9.7-0.20261218101650-66badecc218f
+
+replace github.com/sagernet/tailscale => github.com/reF1nd/tailscale v1.106.3-sing-box-1.15-mod.1.0.20261204143143-ac0198eec919
+
+replace github.com/sagernet/wireguard-go => github.com/reF1nd/wireguard-go v0.0.8-0.20261218101756-2bac026ba84a
