@@ -112,7 +112,7 @@ fragmented packets at TC hooks.
 
 #### tc_priority
 
-TC priority, from `1` through `65535`. `1` is used by default.
+TC priority, from `1` through `65535`. `1` is used by default, or `2` on Android.
 
 TCX is preferred when available at any priority; otherwise clsact is used.
 Change the priority only when coordinating with other TC programs.
