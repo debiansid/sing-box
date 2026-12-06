@@ -49,20 +49,21 @@ var (
 
 type ClientEndpoint struct {
 	endpointBase
-	ctx              context.Context
-	dnsRouter        adapter.DNSRouter
-	client           *masque.Client
-	deviceOptions    *device.Options
-	device           device.Device
-	mtu              uint32
-	hasStaticAddress bool
-	onDemand         bool
-	startup          *endpoint.StartupCoordinator
-	startupGraph     *endpoint.StartupGraph
-	stateAccess      sync.Mutex
-	deviceStarted    bool
-	deviceStartErr   error
-	state            atomic.Pointer[clientState]
+	ctx            context.Context
+	dnsRouter      adapter.DNSRouter
+	client         *masque.Client
+	deviceOptions  *device.Options
+	device         device.Device
+	mtu            uint32
+	prestartDevice bool
+	requestMode    bool
+	onDemand       bool
+	startup        *endpoint.StartupCoordinator
+	startupGraph   *endpoint.StartupGraph
+	stateAccess    sync.Mutex
+	deviceStarted  bool
+	deviceStartErr error
+	state          atomic.Pointer[clientState]
 }
 
 type clientState struct {
@@ -174,6 +175,12 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 	if err != nil {
 		return nil, err
 	}
+	requestMode := !warpEnabled && len(options.Address) > 0 && options.AddressMode == masque.AddressModeRequest
+	prestartDevice := len(options.Address) > 0 && !requestMode
+	var initialDeviceAddresses []netip.Prefix
+	if prestartDevice {
+		initialDeviceAddresses = slices.Clone(options.Address)
+	}
 	clientEndpoint := &ClientEndpoint{
 		endpointBase: endpointBase{
 			Adapter: endpoint.NewAdapterWithDialerOptions(C.TypeMASQUEClient, tag, []string{N.NetworkTCP, N.NetworkUDP, N.NetworkICMP}, options.DialerOptions),
@@ -182,16 +189,17 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 			system:  options.System,
 			network: service.FromContext[adapter.NetworkManager](ctx),
 		},
-		ctx:              ctx,
-		dnsRouter:        service.FromContext[adapter.DNSRouter](ctx),
-		mtu:              options.MTU,
-		hasStaticAddress: len(options.Address) > 0,
-		onDemand:         options.OnDemand,
-		startup:          startup,
-		startupGraph:     endpoint.StartupGraphFromContext(ctx),
+		ctx:            ctx,
+		dnsRouter:      service.FromContext[adapter.DNSRouter](ctx),
+		mtu:            options.MTU,
+		prestartDevice: prestartDevice,
+		requestMode:    requestMode,
+		onDemand:       options.OnDemand,
+		startup:        startup,
+		startupGraph:   endpoint.StartupGraphFromContext(ctx),
 	}
 	clientEndpoint.state.Store(&clientState{})
-	clientEndpoint.deviceOptions = newDeviceOptions(ctx, logger, clientEndpoint, options.MASQUEEndpointOptions, time.Duration(options.UDPTimeout), slices.Clone(options.Address))
+	clientEndpoint.deviceOptions = newDeviceOptions(ctx, logger, clientEndpoint, options.MASQUEEndpointOptions, time.Duration(options.UDPTimeout), initialDeviceAddresses)
 	clientEndpoint.client, err = masque.NewClient(masque.ClientOptions{
 		Context:              ctx,
 		Logger:               logger,
@@ -202,6 +210,7 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 		HTTP2ConnectMode:     options.HTTP2ConnectMode,
 		OmitCapsuleContextID: options.CapsuleIncludeContextID != nil && !*options.CapsuleIncludeContextID,
 		Address:              options.Address,
+		AddressMode:          options.AddressMode,
 		AdvertiseRoutes:      options.AdvertiseRoutes,
 		Handler:              clientEndpoint,
 	})
@@ -227,7 +236,7 @@ func (c *ClientEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) e
 		scope.Add(c.client.Close)
 		c.startup.Initialize(scope, c.logger, true, nil)
 	case adapter.StartStateStart:
-		if c.hasStaticAddress {
+		if c.prestartDevice {
 			c.stateAccess.Lock()
 			err := c.startDeviceLocked()
 			c.stateAccess.Unlock()
@@ -258,13 +267,13 @@ func (c *ClientEndpoint) startDeviceLocked() error {
 	if c.deviceStarted {
 		return nil
 	}
-	if c.hasStaticAddress && c.deviceStartErr != nil {
+	if c.prestartDevice && c.deviceStartErr != nil {
 		return c.deviceStartErr
 	}
 	err := c.device.Start()
 	if err != nil {
 		err = E.Cause(err, "start device")
-		if c.hasStaticAddress {
+		if c.prestartDevice {
 			c.deviceStartErr = err
 		}
 		return err
@@ -377,7 +386,10 @@ func (c *ClientEndpoint) PreMatchFlow(network string, destination netip.Addr) ad
 }
 
 func (c *ClientEndpoint) PortAddresses() (netip.Addr, netip.Addr) {
-	if c.hasStaticAddress && !c.state.Load().configured {
+	if c.prestartDevice && !c.state.Load().configured {
+		return netip.Addr{}, netip.Addr{}
+	}
+	if c.requestMode && !c.client.Ready() {
 		return netip.Addr{}, netip.Addr{}
 	}
 	return c.device.PortAddresses()
