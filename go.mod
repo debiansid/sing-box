@@ -208,3 +208,5 @@ require (
 replace github.com/sagernet/sing-quic => github.com/reF1nd/sing-quic v0.7.2-0.20261231172725-fadc4e736e4d
 
 replace github.com/sagernet/sing => github.com/reF1nd/sing v0.9.7-0.20261231174010-eb911c39409a
+
+replace github.com/CHIZI-0618/sing-ebpf => github.com/debiansid/sing-ebpf v0.1.0-beta.11.0.20270102063904-cee0cc1878a6
