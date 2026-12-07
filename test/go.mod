@@ -207,3 +207,5 @@ require (
 )
 
 replace github.com/sagernet/sing => github.com/reF1nd/sing v0.9.7-0.20261223121007-12cf03d6104f
+
+replace github.com/CHIZI-0618/sing-ebpf => github.com/debiansid/sing-ebpf v0.1.0-beta.8.0.20261224212516-46912df7ed9d

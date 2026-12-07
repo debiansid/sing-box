@@ -23,6 +23,7 @@ type tcInterfaceMonitor struct {
 	defaultInterfaceCallback *list.Element[tun.DefaultInterfaceUpdateCallback]
 	defaultInterfaceName     string
 	cancel                   context.CancelFunc
+	done                     chan struct{}
 	updates                  chan struct{}
 }
 
@@ -171,6 +172,7 @@ func (i *Inbound) startTCInterfaceMonitor() error {
 		defaultInterfaceOwned = true
 	}
 	monitorContext, cancel := context.WithCancel(i.ctx)
+	done := make(chan struct{})
 	updates := make(chan struct{}, 1)
 	state := &i.interfaceMonitor
 	state.access.Lock()
@@ -190,12 +192,14 @@ func (i *Inbound) startTCInterfaceMonitor() error {
 	state.defaultInterface = defaultInterfaceMonitor
 	state.defaultInterfaceOwned = defaultInterfaceOwned
 	state.cancel = cancel
+	state.done = done
 	state.updates = updates
 	state.networkCallback = networkMonitor.RegisterCallback(i.notifyTCInterfaceUpdate)
 	state.defaultInterfaceCallback = defaultInterfaceMonitor.RegisterCallback(i.defaultInterfaceUpdated)
 	state.defaultInterfaceName = hostDefaultInterfaceName(defaultInterfaceMonitor.DefaultInterface())
 	state.access.Unlock()
-	go i.runTCInterfaceUpdates(monitorContext, updates)
+	i.resetVPNReadinessState()
+	go i.runTCInterfaceUpdates(monitorContext, updates, done)
 	if networkOwned {
 		if err := networkMonitor.Start(); err != nil {
 			return E.Errors(E.Cause(err, "start TC eBPF network monitor"), i.stopTCInterfaceMonitor())
@@ -220,6 +224,7 @@ func (i *Inbound) stopTCInterfaceMonitor() error {
 	defaultInterfaceOwned := state.defaultInterfaceOwned
 	defaultInterfaceCallback := state.defaultInterfaceCallback
 	cancel := state.cancel
+	done := state.done
 	state.network = nil
 	state.networkOwned = false
 	state.networkCallback = nil
@@ -228,6 +233,7 @@ func (i *Inbound) stopTCInterfaceMonitor() error {
 	state.defaultInterfaceCallback = nil
 	state.defaultInterfaceName = ""
 	state.cancel = nil
+	state.done = nil
 	state.updates = nil
 	state.access.Unlock()
 	if networkMonitor == nil {
@@ -249,6 +255,10 @@ func (i *Inbound) stopTCInterfaceMonitor() error {
 	if networkOwned {
 		closeErr = E.Errors(closeErr, networkMonitor.Close())
 	}
+	if done != nil {
+		<-done
+	}
+	i.resetVPNReadinessState()
 	return closeErr
 }
 
