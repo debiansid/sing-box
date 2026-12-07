@@ -67,6 +67,17 @@ func TestNeedsLPMPolicyUsesCompiledEntries(t *testing.T) {
 		t.Fatal("a compiled UID entry requires an LPM trie update")
 	}
 
+	inbound.localPolicy = localUIDPolicy{}
+	inbound.dataPlanes = newDataPlanePlan(true, localDataPlaneSocketAssign, false, "")
+	inbound.vpnServerBypass.Enabled = true
+	if !inbound.needsLPMPolicy() {
+		t.Fatal("an enabled local TC endpoint requires CIDR LPM trie updates")
+	}
+	inbound.vpnServerBypass.Enabled = false
+	if inbound.needsLPMPolicy() {
+		t.Fatal("a disabled endpoint does not require LPM trie updates")
+	}
+
 	inbound.dataPlanes = newDataPlanePlan(false, "", true, sharedDataPlanePacketRewrite)
 	inbound.localPolicy = localUIDPolicy{}
 	inbound.sharedOptions.IncludeSourceCIDR = []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}
