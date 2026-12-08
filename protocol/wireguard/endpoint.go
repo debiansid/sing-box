@@ -32,6 +32,7 @@ var (
 	_ adapter.InterfaceUpdateListener     = (*Endpoint)(nil)
 	_ adapter.OutboundWithMultiplex       = (*Endpoint)(nil)
 	_ adapter.OnDemandEndpoint            = (*Endpoint)(nil)
+	_ adapter.OnDemandActivityHolder      = (*Endpoint)(nil)
 	_ dialer.PacketDialerWithDestination  = (*Endpoint)(nil)
 )
 
@@ -50,6 +51,7 @@ type Endpoint struct {
 	network        adapter.NetworkManager
 	endpoint       *wireguard.Endpoint
 	onDemand       bool
+	onDemandCtrl   *endpoint.OnDemandController
 	bindAccess     sync.Mutex
 	started        atomic.Bool
 	startup        *endpoint.StartupCoordinator
@@ -142,11 +144,28 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 			}
 		}),
 		Workers: options.Workers,
+		OnSystemPacket: func() {
+			if ep.onDemand && ep.onDemandCtrl != nil && ep.endpoint != nil {
+				ep.onDemandCtrl.TouchPacket(ep.endpoint.Suspended())
+			}
+		},
 	})
 	if err != nil {
 		return nil, err
 	}
 	ep.endpoint = wgEndpoint
+	ep.onDemandCtrl = endpoint.NewOnDemandController(endpoint.OnDemandOptions{
+		Enabled:        options.OnDemand,
+		ResumeOnPacket: true,
+		Suspend: func() bool {
+			ep.endpoint.SetIdle(true)
+			return true
+		},
+		Resume: func() {
+			ep.endpoint.SetIdle(false)
+		},
+		ResumePacket: ep.endpoint.WakeForPacket,
+	})
 	return ep, nil
 }
 
@@ -158,6 +177,7 @@ func (w *Endpoint) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 			return err
 		}
 		scope.Add(w.endpoint.Close)
+		scope.Add(w.onDemandCtrl.Close)
 		w.startup.Initialize(scope, w.logger, false, func() {
 			w.endpoint.CancelPeerResolution()
 			w.bindAccess.Lock()
@@ -217,7 +237,15 @@ func (w *Endpoint) OnDemand() bool {
 }
 
 func (w *Endpoint) SetKeepIdleConnections(keep bool) {
-	w.endpoint.SetIdle(!keep)
+	w.onDemandCtrl.SetKeepIdleConnections(keep)
+}
+
+func (w *Endpoint) AcquireOnDemandActivity(ctx context.Context) (func(), error) {
+	return w.onDemandCtrl.Acquire(ctx)
+}
+
+func (w *Endpoint) HoldOnDemandActivity() func() {
+	return w.onDemandCtrl.Hold()
 }
 
 func (w *Endpoint) updateBind(ctx context.Context) {
@@ -291,6 +319,9 @@ func (w *Endpoint) WritePackets(packets [][]byte) error {
 	if !w.started.Load() {
 		return E.New("WireGuard is not ready yet")
 	}
+	if w.onDemand {
+		w.onDemandCtrl.TouchPacket(false)
+	}
 	return w.endpoint.WritePackets(packets)
 }
 
@@ -353,6 +384,19 @@ func (w *Endpoint) DialContext(ctx context.Context, network string, destination 
 	case N.NetworkUDP:
 		w.logger.InfoContext(ctx, "outbound packet connection to ", destination)
 	}
+	release, err := w.onDemandCtrl.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := w.dialContext(ctx, network, destination)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	return w.onDemandCtrl.WrapConn(conn, release), nil
+}
+
+func (w *Endpoint) dialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
 	if err := w.ensureStarted(ctx); err != nil {
 		return nil, err
 	}
@@ -380,6 +424,19 @@ func (w *Endpoint) DialContext(ctx context.Context, network string, destination 
 
 func (w *Endpoint) ListenPacketWithDestination(ctx context.Context, destination M.Socksaddr) (net.PacketConn, netip.Addr, error) {
 	w.logger.InfoContext(ctx, "outbound packet connection to ", destination)
+	release, err := w.onDemandCtrl.Acquire(ctx)
+	if err != nil {
+		return nil, netip.Addr{}, err
+	}
+	packetConn, destinationAddress, err := w.listenPacketWithDestination(ctx, destination)
+	if err != nil {
+		release()
+		return nil, netip.Addr{}, err
+	}
+	return w.onDemandCtrl.WrapPacketConn(packetConn, release), destinationAddress, nil
+}
+
+func (w *Endpoint) listenPacketWithDestination(ctx context.Context, destination M.Socksaddr) (net.PacketConn, netip.Addr, error) {
 	if err := w.ensureStarted(ctx); err != nil {
 		return nil, netip.Addr{}, err
 	}
