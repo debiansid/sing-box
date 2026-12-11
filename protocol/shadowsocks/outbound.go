@@ -204,9 +204,9 @@ func (h *shadowsocksDialer) DialContext(ctx context.Context, network string, des
 				outConn.Close()
 				return nil, handshakeErr
 			}
-			return conn, nil
+			return wrapCloseWrite(conn, outConn), nil
 		}
-		return h.method.DialEarlyConn(outConn, destination), nil
+		return wrapCloseWrite(h.method.DialEarlyConn(outConn, destination), outConn), nil
 	case N.NetworkUDP:
 		outConn, err := h.dialer.DialContext(ctx, N.NetworkUDP, h.serverAddr)
 		if err != nil {
@@ -227,4 +227,44 @@ func (h *shadowsocksDialer) ListenPacket(ctx context.Context, destination M.Sock
 		return nil, err
 	}
 	return h.method.DialPacketConn(outConn), nil
+}
+
+type closeWriteConn struct {
+	N.ExtendedConn
+	writeCloser N.WriteCloser
+}
+
+func wrapCloseWrite(conn net.Conn, raw net.Conn) net.Conn {
+	if _, ok := conn.(N.WriteCloser); ok {
+		return conn
+	}
+	if _, ok := conn.(N.WriterWithUpstream); ok {
+		return conn
+	}
+	rawWriter, _ := N.UnwrapCountWriter(raw, nil)
+	writeCloser, isDuplex := N.UnwrapWriter(rawWriter).(N.WriteCloser)
+	if !isDuplex {
+		return conn
+	}
+	return &closeWriteConn{
+		ExtendedConn: bufio.NewExtendedConn(conn),
+		writeCloser:  writeCloser,
+	}
+}
+
+func (c *closeWriteConn) CloseWrite() error {
+	if N.NeedHandshakeForWrite(c.ExtendedConn) {
+		if _, err := c.ExtendedConn.Write(nil); err != nil {
+			return err
+		}
+	}
+	return c.writeCloser.CloseWrite()
+}
+
+func (c *closeWriteConn) ReaderReplaceable() bool {
+	return true
+}
+
+func (c *closeWriteConn) Upstream() any {
+	return c.ExtendedConn
 }
