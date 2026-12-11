@@ -2,6 +2,7 @@ package route
 
 import (
 	"context"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -34,17 +35,43 @@ func TestDisabledRuleReferenceReachability(t *testing.T) {
 		routeOptions = append(routeOptions, option.Rule{Type: C.RuleTypeDefault, DefaultOptions: option.DefaultRule{RuleAction: option.RuleAction{Action: C.RuleActionTypeRoute, RouteOptions: option.RouteActionOptions{Outbound: tag}}}})
 		dnsOptions = append(dnsOptions, option.DNSRule{Type: C.RuleTypeDefault, DefaultOptions: option.DefaultDNSRule{DNSRuleAction: option.DNSRuleAction{Action: C.RuleActionTypeRoute, RouteOptions: option.DNSRouteActionOptions{Server: tag}}}})
 	}
-	manager := &testL3OutboundManager{outbounds: map[string]adapter.Outbound{}}
 	var outbounds, transports []string
-	require.True(t, collectRuleReferences(enabledRuleOptions(routeOptions, runtime), "", manager, &outbounds, &transports))
+	require.True(t, collectRuleReferences(enabledRuleOptions(routeOptions, runtime), "", &outbounds, &transports))
 	require.Equal(t, []string{"fallback"}, outbounds)
 	require.True(t, collectDNSRuleReferences(enabledRuleOptions(dnsOptions, runtime), "", &outbounds, &transports))
 	require.Equal(t, []string{"fallback"}, transports)
 	runtime[1].disabled = true
-	require.False(t, collectRuleReferences(enabledRuleOptions(routeOptions, runtime), "", manager, &outbounds, &transports))
+	require.False(t, collectRuleReferences(enabledRuleOptions(routeOptions, runtime), "", &outbounds, &transports))
 	require.False(t, collectDNSRuleReferences(enabledRuleOptions(dnsOptions, runtime), "", &outbounds, &transports))
 	runtime[0].disabled = false
 	outbounds = nil
-	require.True(t, collectRuleReferences(enabledRuleOptions(routeOptions, runtime), "", manager, &outbounds, &transports))
+	require.True(t, collectRuleReferences(enabledRuleOptions(routeOptions, runtime), "", &outbounds, &transports))
 	require.Equal(t, []string{"disabled"}, outbounds)
+}
+
+type testL3OutboundManager struct {
+	adapter.OutboundManager
+	outbounds       map[string]adapter.Outbound
+	defaultOutbound adapter.Outbound
+}
+
+func (m *testL3OutboundManager) Outbound(tag string) (adapter.Outbound, bool) {
+	o, ok := m.outbounds[tag]
+	return o, ok
+}
+
+func (m *testL3OutboundManager) Default() adapter.Outbound {
+	return m.defaultOutbound
+}
+
+type testL3DNSRouter struct {
+	adapter.DNSRouter
+}
+
+func (r *testL3DNSRouter) LookupReverseMapping(netip.Addr) (string, bool) {
+	return "", false
+}
+
+func (r *testL3DNSRouter) LookupECHPublicName(string) string {
+	return ""
 }
