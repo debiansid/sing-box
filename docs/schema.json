@@ -3947,9 +3947,6 @@
                               "enum": [
                                 []
                               ]
-                            },
-                            "certificate_pin_sha256": {
-                              "const": ""
                             }
                           }
                         }
@@ -4048,9 +4045,6 @@
                               ]
                             },
                             "certificate_path": {
-                              "const": ""
-                            },
-                            "certificate_pin_sha256": {
                               "const": ""
                             }
                           }
@@ -16864,9 +16858,6 @@
           "type": "boolean"
         },
         "server_name": {
-          "type": "string"
-        },
-        "certificate_server_name": {
           "type": "string"
         },
         "insecure": {

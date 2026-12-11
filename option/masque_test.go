@@ -301,7 +301,6 @@ func TestMASQUEClientWARPOptionsValidation(t *testing.T) {
 		{"client_cert_conflict", `{"address":"172.16.0.2/32","warp":{"enabled":true,"private_key":"k","peer_public_key":"p"},"tls":{"client_certificate":"c"}}`, "client_certificate or client_key"},
 		{"client_key_conflict", `{"address":"172.16.0.2/32","warp":{"enabled":true,"private_key":"k","peer_public_key":"p"},"tls":{"client_key_path":"/tmp/k"}}`, "client_certificate or client_key"},
 		{"peer_pub_cert_conflict", `{"address":"172.16.0.2/32","warp":{"enabled":true,"private_key":"k","peer_public_key":"p"},"tls":{"certificate":"c"}}`, "peer_public_key conflicts"},
-		{"peer_pub_pin_conflict", `{"address":"172.16.0.2/32","warp":{"enabled":true,"private_key":"k","peer_public_key":"p"},"tls":{"certificate_pin_sha256":"abc"}}`, "peer_public_key conflicts"},
 		{"peer_pub_hash_conflict", `{"address":"172.16.0.2/32","warp":{"enabled":true,"private_key":"k","peer_public_key":"p"},"tls":{"certificate_public_key_sha256":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}`, "peer_public_key conflicts"},
 		{"hash_pin_cert_path_conflict", `{"address":"172.16.0.2/32","warp":{"enabled":true,"private_key":"k"},"tls":{"certificate_sha256":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","certificate_path":"/tmp/ca.pem"}}`, "certificate hash pin conflicts"},
 		{"hash_pin_cert_conflict_with_insecure", `{"address":"172.16.0.2/32","warp":{"enabled":true,"private_key":"k"},"tls":{"insecure":true,"certificate_public_key_sha256":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","certificate":"c"}}`, "certificate hash pin conflicts"},
@@ -375,11 +374,9 @@ func TestMASQUEClientWARPSchemaParity(t *testing.T) {
 		{"client_cert_conflict", `{"server":"162.159.198.1","server_port":443,"address":"172.16.0.2/32","warp":{"enabled":true,"private_key":"k","peer_public_key":"p"},"tls":{"client_certificate":"c"}}`},
 		{"client_key_path_conflict", `{"server":"162.159.198.1","server_port":443,"address":"172.16.0.2/32","warp":{"enabled":true,"private_key":"k","peer_public_key":"p"},"tls":{"client_key_path":"/tmp/k"}}`},
 		{"peer_pub_cert_conflict", `{"server":"162.159.198.1","server_port":443,"address":"172.16.0.2/32","warp":{"enabled":true,"private_key":"k","peer_public_key":"p"},"tls":{"certificate":"c"}}`},
-		{"peer_pub_pin_conflict", `{"server":"162.159.198.1","server_port":443,"address":"172.16.0.2/32","warp":{"enabled":true,"private_key":"k","peer_public_key":"p"},"tls":{"certificate_pin_sha256":"abc"}}`},
 		{"peer_pub_hash_conflict", `{"server":"162.159.198.1","server_port":443,"address":"172.16.0.2/32","warp":{"enabled":true,"private_key":"k","peer_public_key":"p"},"tls":{"certificate_public_key_sha256":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}}`},
 		{"hash_pin_cert_path_conflict", `{"server":"162.159.198.1","server_port":443,"address":"172.16.0.2/32","warp":{"enabled":true,"private_key":"k"},"tls":{"certificate_sha256":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","certificate_path":"/tmp/ca.pem"}}`},
 		{"hash_pin_cert_conflict_with_insecure", `{"server":"162.159.198.1","server_port":443,"address":"172.16.0.2/32","warp":{"enabled":true,"private_key":"k"},"tls":{"insecure":true,"certificate_public_key_sha256":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","certificate":"c"}}`},
-		{"hash_pin_pin_sha256_conflict", `{"server":"162.159.198.1","server_port":443,"address":"172.16.0.2/32","warp":{"enabled":true,"private_key":"k"},"tls":{"certificate_sha256":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","certificate_pin_sha256":"abc"}}`},
 	}
 	for _, tc := range invalidCases {
 		t.Run("invalid/"+tc.name, func(t *testing.T) {

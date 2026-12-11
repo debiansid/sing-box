@@ -154,12 +154,12 @@ func (o *MASQUEClientEndpointOptions) Validate() error {
 			}
 		}
 		if hasPeerPubKey {
-			if o.TLS != nil && (len(o.TLS.Certificate) > 0 || o.TLS.CertificatePath != "" || len(o.TLS.CertificateSHA256) > 0 || len(o.TLS.CertificatePublicKeySHA256) > 0 || o.TLS.CertificatePinSHA256 != "") {
+			if o.TLS != nil && (len(o.TLS.Certificate) > 0 || o.TLS.CertificatePath != "" || len(o.TLS.CertificateSHA256) > 0 || len(o.TLS.CertificatePublicKeySHA256) > 0) {
 				return E.New("warp peer_public_key conflicts with tls certificate or certificate pin options")
 			}
 		} else if hasTLSHashPin {
-			if len(o.TLS.Certificate) > 0 || o.TLS.CertificatePath != "" || o.TLS.CertificatePinSHA256 != "" {
-				return E.New("tls certificate hash pin conflicts with certificate, certificate_path, or certificate_pin_sha256")
+			if len(o.TLS.Certificate) > 0 || o.TLS.CertificatePath != "" {
+				return E.New("tls certificate hash pin conflicts with certificate or certificate_path")
 			}
 		} else if !hasTLSInsecure {
 			return E.New("warp requires peer_public_key unless tls.insecure or tls certificate hash pin is set")
@@ -332,7 +332,6 @@ func describeMASQUEWarp(node *schema.Node) {
 								"certificate_path", &schema.Node{Const: ""},
 								"certificate_sha256", emptyArray,
 								"certificate_public_key_sha256", emptyArray,
-								"certificate_pin_sha256", &schema.Node{Const: ""},
 							),
 						},
 					),
@@ -360,7 +359,6 @@ func describeMASQUEWarp(node *schema.Node) {
 							Properties: nodeMap(
 								"certificate", emptyArray,
 								"certificate_path", &schema.Node{Const: ""},
-								"certificate_pin_sha256", &schema.Node{Const: ""},
 							),
 						},
 					),

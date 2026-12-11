@@ -7,10 +7,19 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing/common/control"
 	"github.com/sagernet/sing/service"
 
 	"github.com/stretchr/testify/require"
 )
+
+type gsoTestNetworkManager struct {
+	adapter.NetworkManager
+}
+
+func (gsoTestNetworkManager) InterfaceFinder() control.InterfaceFinder {
+	return nil
+}
 
 func newTestServerEndpointOptions(addresses []netip.Prefix, users []option.MASQUEServerUser) option.MASQUEServerEndpointOptions {
 	return option.MASQUEServerEndpointOptions{
