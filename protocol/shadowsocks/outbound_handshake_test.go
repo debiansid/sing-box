@@ -139,6 +139,76 @@ func TestShadowsocksLegacyKeepsEarlyHandshake(t *testing.T) {
 	conn.Close()
 }
 
+func TestShadowsocksTCPHalfClose(t *testing.T) {
+	for _, method := range []string{"aes-128-gcm", "2022-blake3-aes-128-gcm"} {
+		t.Run(method, func(t *testing.T) {
+			password := handshakeTestPassword(method)
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { ln.Close() })
+
+			inbound, err := NewInbound(context.Background(), &halfCloseTestRouter{}, log.NewNOPFactory().NewLogger("test"), "in", option.ShadowsocksInboundOptions{Method: method, Password: password})
+			require.NoError(t, err)
+
+			serverDone := make(chan struct{})
+			go func() {
+				defer close(serverDone)
+				srvConn, acceptErr := ln.Accept()
+				if acceptErr != nil {
+					return
+				}
+				defer srvConn.Close()
+				_ = srvConn.SetDeadline(time.Now().Add(5 * time.Second))
+				inbound.(adapter.TCPInjectableInbound).NewConnection(context.Background(), srvConn, adapter.InboundContext{}, nil)
+			}()
+
+			rawClient, err := net.DialTimeout("tcp", ln.Addr().String(), 5*time.Second)
+			require.NoError(t, err)
+			t.Cleanup(func() { rawClient.Close() })
+			require.NoError(t, rawClient.SetDeadline(time.Now().Add(5*time.Second)))
+
+			dialer := newHandshakeTestDialer(t, method, rawClient)
+			conn, err := dialer.DialContext(context.Background(), N.NetworkTCP, M.ParseSocksaddr("target.example:443"))
+			require.NoError(t, err)
+			defer conn.Close()
+
+			payload := []byte("half-close-payload")
+			_, err = conn.Write(payload)
+			require.NoError(t, err)
+
+			writer, _ := N.UnwrapCountWriter(conn, nil)
+			writeCloser, ok := N.UnwrapWriter(writer).(N.WriteCloser)
+			require.True(t, ok, "shadowsocks TCP conn must expose N.WriteCloser")
+			require.NoError(t, writeCloser.CloseWrite())
+
+			reply, err := io.ReadAll(conn)
+			require.NoError(t, err)
+			require.Equal(t, []byte("EOF:"+string(payload)), reply)
+
+			select {
+			case <-serverDone:
+			case <-time.After(5 * time.Second):
+				t.Fatal("server did not finish")
+			}
+		})
+	}
+}
+
+type halfCloseTestRouter struct {
+	adapter.Router
+}
+
+//nolint:staticcheck
+func (r *halfCloseTestRouter) RouteConnection(_ context.Context, conn net.Conn, _ adapter.InboundContext) error {
+	defer conn.Close()
+	data, err := io.ReadAll(conn)
+	if err != nil {
+		return err
+	}
+	_, err = conn.Write(append([]byte("EOF:"), data...))
+	return err
+}
+
 func handshakeTestPassword(method string) string {
 	length := 32
 	if method == "2022-blake3-aes-128-gcm" {
