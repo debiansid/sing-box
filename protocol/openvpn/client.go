@@ -14,7 +14,6 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/adapter/endpoint"
 	"github.com/sagernet/sing-box/common/dialer"
-	"github.com/sagernet/sing-box/common/iponly"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
@@ -41,47 +40,53 @@ var (
 	_ adapter.InterfaceUpdateListener     = (*ClientEndpoint)(nil)
 	_ adapter.OnDemandEndpoint            = (*ClientEndpoint)(nil)
 	_ adapter.OnDemandActivityHolder      = (*ClientEndpoint)(nil)
+	_ adapter.LocalAddressEndpoint        = (*ClientEndpoint)(nil)
 	_ dialer.PacketDialerWithDestination  = (*ClientEndpoint)(nil)
 	_ tun.Port                            = (*ClientEndpoint)(nil)
 )
 
 type ClientEndpoint struct {
 	endpointBase
-	ctx            context.Context
-	loopContext    context.Context
-	cancelLoop     context.CancelFunc
-	dnsRouter      adapter.DNSRouter
-	outboundDialer N.Dialer
-	queryOptions   adapter.DNSQueryOptions
-	client         *ovpn.Client
-	deviceOptions  *device.Options
-	device         device.Device
-	onDemand       bool
-	onDemandCtrl   *endpoint.OnDemandController
-	startup        *endpoint.StartupCoordinator
-	startupGraph   *endpoint.StartupGraph
-	stateAccess    sync.Mutex
-	state          atomic.Pointer[clientState]
-	dnsTransport   *DNSTransport
-	deviceStarted  bool
-	statusAccess   sync.Mutex
-	statusUpdated  chan struct{}
-	terminalError  string
-	cycleError     error
+	ctx             context.Context
+	loopContext     context.Context
+	cancelLoop      context.CancelFunc
+	dnsRouter       adapter.DNSRouter
+	outboundDialer  N.Dialer
+	queryOptions    adapter.DNSQueryOptions
+	client          *ovpn.Client
+	staticKeyMode   bool
+	deviceOptions   *device.Options
+	device          device.Device
+	onDemand        bool
+	onDemandCtrl    *endpoint.OnDemandController
+	startup         *endpoint.StartupCoordinator
+	startupGraph    *endpoint.StartupGraph
+	stateAccess     sync.Mutex
+	state           atomic.Pointer[clientState]
+	localAddressGen atomic.Uint64
+	testClientReady func() bool
+	dnsTransport    *DNSTransport
+	deviceStarted   bool
+	statusAccess    sync.Mutex
+	statusUpdated   chan struct{}
+	terminalError   string
+	cycleError      error
 }
 
 type clientState struct {
-	started           bool
-	tunnelConfigured  bool
-	dnsConfigured     bool
-	dnsEverConfigured bool
-	dnsConfigErr      error
-	localAddresses    []netip.Prefix
-	routeSet          *netipx.IPSet
-	blockIPv6         bool
-	configuration     ovpntransport.Configuration
-	preferredDomains  []string
-	tunnelInfo        adapter.VPNTunnelInfo
+	started              bool
+	tunnelConfigured     bool
+	localAddressesActive bool
+	dnsConfigured        bool
+	dnsEverConfigured    bool
+	dnsConfigErr         error
+	localAddresses       []netip.Prefix
+	localAddressSnapshot adapter.EndpointLocalAddresses
+	routeSet             *netipx.IPSet
+	blockIPv6            bool
+	configuration        ovpntransport.Configuration
+	preferredDomains     []string
+	tunnelInfo           adapter.VPNTunnelInfo
 }
 
 func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.OpenVPNClientEndpointOptions) (adapter.Endpoint, error) {
@@ -117,7 +122,11 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 	if err != nil {
 		return nil, err
 	}
-	clientEndpoint.state.Store(&clientState{localAddresses: clientOptions.Tunnel.LocalAddress})
+	clientEndpoint.staticKeyMode = clientOptions.Mode == ovpn.ModeStaticKey
+	clientEndpoint.state.Store(&clientState{
+		localAddresses:       clientOptions.Tunnel.LocalAddress,
+		localAddressSnapshot: endpoint.BuildLocalAddresses(clientOptions.Tunnel.LocalAddress, options.System),
+	})
 	outboundDialer, err := dialer.NewWithOptions(dialer.Options{
 		Context:          ctx,
 		Options:          options.DialerOptions,
@@ -178,6 +187,9 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 		Enabled:        options.OnDemand,
 		ResumeOnPacket: true,
 		Suspend: func() bool {
+			if !clientEndpoint.staticKeyMode {
+				clientEndpoint.invalidateLocalAddresses()
+			}
 			clientEndpoint.client.Suspend()
 			return true
 		},
@@ -511,6 +523,9 @@ func buildClientTimingOptions(options option.OpenVPNClientEndpointOptions) ovpn.
 }
 
 func (c *ClientEndpoint) transportDialContextWithAddressIndex(ctx context.Context, network string, address string, addressIndex int) (net.Conn, error) {
+	if !c.staticKeyMode && !c.clientReady() {
+		c.invalidateLocalAddresses()
+	}
 	underlayCtx := endpoint.ContextWithStartupOwner(ctx, c.startup.Node())
 	destination := M.ParseSocksaddr(address)
 	if destination.IsDomain() {
@@ -548,12 +563,29 @@ func (c *ClientEndpoint) transportDialContextWithAddressIndex(ctx context.Contex
 	return connection, nil
 }
 
+func (c *ClientEndpoint) beginLocalAddressReconfigurationLocked(previousState *clientState, reason ovpn.TunnelConfigurationEventReason, addresses []netip.Prefix) (sameAddresses bool, generation uint64) {
+	sameAddresses = previousState.localAddressesActive &&
+		previousState.localAddressSnapshot.Generation != 0 &&
+		reason != ovpn.TunnelConfigurationEventInitial &&
+		slices.Equal(previousState.localAddresses, addresses)
+	generation = previousState.localAddressSnapshot.Generation
+	if !sameAddresses {
+		generation = c.localAddressGen.Add(1)
+	}
+	return sameAddresses, generation
+}
+
 func (c *ClientEndpoint) handleTunnelConfiguration(event ovpn.TunnelConfigurationEvent) error {
 	defer c.notifyStatusUpdated()
 	c.stateAccess.Lock()
+	previousState := c.state.Load()
 	configuration := configurationFromClientEvent(event, c.logger)
+	sameAddresses, generation := c.beginLocalAddressReconfigurationLocked(previousState, event.Reason, configuration.Address)
 	c.updateState(func(state *clientState) {
 		state.tunnelConfigured = false
+		if !sameAddresses {
+			state.localAddressesActive = false
+		}
 		state.dnsConfigured = false
 		state.dnsConfigErr = nil
 	})
@@ -564,12 +596,18 @@ func (c *ClientEndpoint) handleTunnelConfiguration(event ovpn.TunnelConfiguratio
 	}
 	err := c.device.UpdateConfiguration(deviceConfiguration)
 	if err != nil {
+		c.updateState(func(state *clientState) {
+			state.localAddressesActive = false
+		})
 		c.stateAccess.Unlock()
 		return E.Cause(err, "update device configuration")
 	}
 	if !c.deviceStarted {
 		err = c.device.Start()
 		if err != nil {
+			c.updateState(func(state *clientState) {
+				state.localAddressesActive = false
+			})
 			c.stateAccess.Unlock()
 			return E.Cause(err, "start device")
 		}
@@ -577,6 +615,9 @@ func (c *ClientEndpoint) handleTunnelConfiguration(event ovpn.TunnelConfiguratio
 	}
 	routeSet, err := buildIPSet(configuration.Routes, configuration.ExcludedRoutes)
 	if err != nil {
+		c.updateState(func(state *clientState) {
+			state.localAddressesActive = false
+		})
 		c.stateAccess.Unlock()
 		return E.Cause(err, "build route set")
 	}
@@ -591,7 +632,9 @@ func (c *ClientEndpoint) handleTunnelConfiguration(event ovpn.TunnelConfiguratio
 	}
 	c.updateState(func(state *clientState) {
 		state.tunnelConfigured = true
+		state.localAddressesActive = len(configuration.Address) > 0
 		state.localAddresses = configuration.Address
+		state.localAddressSnapshot = endpoint.BuildLocalAddressesWithGeneration(configuration.Address, c.system, generation)
 		state.routeSet = routeSet
 		state.blockIPv6 = configuration.BlockIPv6
 		state.configuration = configuration
@@ -712,6 +755,7 @@ func (c *ClientEndpoint) ensureStarted(ctx context.Context) error {
 			c.stateAccess.Lock()
 			c.updateState(func(state *clientState) {
 				state.started = false
+				state.localAddressesActive = false
 			})
 			c.stateAccess.Unlock()
 			c.notifyStatusUpdated()
@@ -781,7 +825,32 @@ func (c *ClientEndpoint) readLoop(ctx context.Context) {
 	}
 }
 
+func (c *ClientEndpoint) clientReady() bool {
+	if c.testClientReady != nil {
+		return c.testClientReady()
+	}
+	return c.client != nil && c.client.Ready()
+}
+
+func (c *ClientEndpoint) invalidateLocalAddresses() {
+	c.stateAccess.Lock()
+	state := c.state.Load()
+	if state.localAddressesActive || state.tunnelConfigured {
+		c.localAddressGen.Add(1)
+		c.updateState(func(state *clientState) {
+			state.tunnelConfigured = false
+			state.localAddressesActive = false
+			state.dnsConfigured = false
+			state.dnsConfigErr = nil
+		})
+	}
+	c.stateAccess.Unlock()
+}
+
 func (c *ClientEndpoint) InterfaceUpdated(ctx context.Context) {
+	if !c.staticKeyMode {
+		c.invalidateLocalAddresses()
+	}
 	c.client.RestartSession()
 }
 
@@ -830,7 +899,7 @@ func (c *ClientEndpoint) waitReadyMode(ctx context.Context, requireDNS bool) err
 			return dnsErr
 		}
 	}
-	if c.readyCondition(requireDNS) && c.client.Ready() {
+	if c.readyCondition(requireDNS) && c.clientReady() {
 		c.startup.MarkReady()
 		return nil
 	}
@@ -838,7 +907,7 @@ func (c *ClientEndpoint) waitReadyMode(ctx context.Context, requireDNS bool) err
 		// Evaluate all post-ready outcomes from a single state snapshot so a
 		// concurrent initial DNS publication cannot slip between ready and fast-fail checks.
 		state := c.state.Load()
-		clientReady := c.client.Ready()
+		clientReady := c.clientReady()
 		if requireDNS {
 			if state.dnsConfigErr != nil {
 				return state.dnsConfigErr
@@ -1013,10 +1082,36 @@ func (c *ClientEndpoint) waitReadyMode(ctx context.Context, requireDNS bool) err
 }
 
 func (c *ClientEndpoint) PreMatchFlow(network string, destination netip.Addr) adapter.PreMatchAction {
+	if destination.IsValid() && (!c.ready() || (!c.staticKeyMode && !c.clientReady())) {
+		if c.LocalAddresses().Contains(destination) {
+			return adapter.PreMatchLocal
+		}
+		if network == N.NetworkICMP {
+			if c.onDemand && c.onDemandCtrl != nil && !c.clientReady() {
+				c.onDemandCtrl.TouchPacket(true)
+			}
+			return adapter.PreMatchDrop
+		}
+		return adapter.PreMatchContinue
+	}
 	return adapter.PreMatchFlow
 }
 
+func (c *ClientEndpoint) LocalAddresses() adapter.EndpointLocalAddresses {
+	state := c.state.Load()
+	if !state.started || !state.localAddressesActive {
+		return adapter.EndpointLocalAddresses{}
+	}
+	if !c.staticKeyMode && !c.clientReady() {
+		return adapter.EndpointLocalAddresses{}
+	}
+	return state.localAddressSnapshot
+}
+
 func (c *ClientEndpoint) PortAddresses() (netip.Addr, netip.Addr) {
+	if !c.ready() {
+		return netip.Addr{}, netip.Addr{}
+	}
 	return c.device.PortAddresses()
 }
 
@@ -1142,74 +1237,104 @@ func (c *ClientEndpoint) DialContext(ctx context.Context, network string, destin
 	case N.NetworkUDP:
 		c.logger.InfoContext(ctx, "outbound packet connection to ", destination)
 	}
+	if err := endpoint.CheckDirectSelf(ctx, c.startup.Node()); err != nil {
+		return nil, err
+	}
+	if conn, handled, err := endpoint.TryLocalDial(ctx, c.ctx, c, network, destination); handled {
+		return conn, err
+	}
 	release, err := c.onDemandCtrl.Acquire(ctx)
 	if err != nil {
 		return nil, err
 	}
-	conn, err := c.dialContext(ctx, network, destination)
+	conn, isLocal, err := c.dialContext(ctx, network, destination)
 	if err != nil {
 		release()
 		return nil, err
+	}
+	if isLocal {
+		release()
+		return conn, nil
 	}
 	return c.onDemandCtrl.WrapConn(conn, release), nil
 }
 
-func (c *ClientEndpoint) dialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
+func (c *ClientEndpoint) dialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, bool, error) {
 	readyErr := c.waitReady(ctx)
 	if readyErr != nil {
-		return nil, readyErr
+		return nil, false, readyErr
 	}
+	localDialer := endpoint.NewLocalAwareDialer(c.ctx, c, c.device)
 	if destination.IsDomain() {
 		destinationAddresses, err := c.dnsRouter.Lookup(ctx, destination.Fqdn, adapter.DNSQueryOptions{})
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		return N.DialSerial(ctx, c.device, network, destination, destinationAddresses)
+		conn, err := N.DialSerial(ctx, localDialer, network, destination, destinationAddresses)
+		return conn, err == nil && localDialer.UsedLocal(), err
 	}
 	if !destination.Addr.IsValid() {
-		return nil, E.New("invalid destination: ", destination)
+		return nil, false, E.New("invalid destination: ", destination)
 	}
-	return c.device.DialContext(ctx, network, destination)
+	conn, err := localDialer.DialContext(ctx, network, destination)
+	return conn, err == nil && localDialer.UsedLocal(), err
 }
 
 func (c *ClientEndpoint) ListenPacketWithDestination(ctx context.Context, destination M.Socksaddr) (net.PacketConn, netip.Addr, error) {
 	c.logger.InfoContext(ctx, "outbound packet connection to ", destination)
+	if err := endpoint.CheckDirectSelf(ctx, c.startup.Node()); err != nil {
+		return nil, netip.Addr{}, err
+	}
+	if packetConn, destinationAddress, handled, err := endpoint.TryLocalListenPacket(ctx, c.ctx, c, destination); handled {
+		return packetConn, destinationAddress, err
+	}
 	release, err := c.onDemandCtrl.Acquire(ctx)
 	if err != nil {
 		return nil, netip.Addr{}, err
 	}
-	packetConn, destinationAddress, err := c.listenPacketWithDestination(ctx, destination)
+	packetConn, destinationAddress, isLocal, err := c.listenPacketWithDestination(ctx, destination)
 	if err != nil {
 		release()
 		return nil, netip.Addr{}, err
 	}
+	if isLocal {
+		release()
+		return packetConn, destinationAddress, nil
+	}
 	return c.onDemandCtrl.WrapPacketConn(packetConn, release), destinationAddress, nil
 }
 
-func (c *ClientEndpoint) listenPacketWithDestination(ctx context.Context, destination M.Socksaddr) (net.PacketConn, netip.Addr, error) {
+func (c *ClientEndpoint) listenPacketWithDestination(ctx context.Context, destination M.Socksaddr) (net.PacketConn, netip.Addr, bool, error) {
 	readyErr := c.waitReady(ctx)
 	if readyErr != nil {
-		return nil, netip.Addr{}, readyErr
+		return nil, netip.Addr{}, false, readyErr
 	}
+	localDialer := endpoint.NewLocalAwareDialer(c.ctx, c, c.device)
 	if destination.IsDomain() {
 		destinationAddresses, err := c.dnsRouter.Lookup(ctx, destination.Fqdn, adapter.DNSQueryOptions{})
 		if err != nil {
-			return nil, netip.Addr{}, err
+			return nil, netip.Addr{}, false, err
 		}
-		packetConn, destinationAddress, err := N.ListenSerial(ctx, c.device, destination, destinationAddresses)
+		packetConn, destinationAddress, err := N.ListenSerial(ctx, localDialer, destination, destinationAddresses)
 		if err != nil {
-			return nil, netip.Addr{}, err
+			return nil, netip.Addr{}, false, err
 		}
-		return iponly.NewPacketConn(c.logger, packetConn), destinationAddress, nil
+		if localDialer.UsedLocal() {
+			return packetConn, destinationAddress, true, nil
+		}
+		return endpoint.WrapRemotePacketConn(c.logger, c, packetConn), destinationAddress, false, nil
 	}
-	packetConn, err := c.device.ListenPacket(ctx, destination)
+	packetConn, err := localDialer.ListenPacket(ctx, destination)
 	if err != nil {
-		return nil, netip.Addr{}, err
+		return nil, netip.Addr{}, false, err
+	}
+	if localDialer.UsedLocal() {
+		return packetConn, destination.Addr.Unmap(), true, nil
 	}
 	if destination.IsIP() {
-		return iponly.NewPacketConn(c.logger, packetConn), destination.Addr, nil
+		return endpoint.WrapRemotePacketConn(c.logger, c, packetConn), destination.Addr, false, nil
 	}
-	return iponly.NewPacketConn(c.logger, packetConn), netip.Addr{}, nil
+	return endpoint.WrapRemotePacketConn(c.logger, c, packetConn), netip.Addr{}, false, nil
 }
 
 func (c *ClientEndpoint) ListenPacket(ctx context.Context, destination M.Socksaddr) (net.PacketConn, error) {

@@ -162,6 +162,36 @@ type OutboundGroup interface {
 	AttachConnection(closer io.Closer) (detach func())
 }
 
+// ConnectionOutboundGroup selects a member for a particular connection rather
+// than exposing a single globally selected member.
+type ConnectionOutboundGroup interface {
+	OutboundGroup
+	SelectConnection(metadata *InboundContext) Outbound
+}
+
+// ConnectionFailureListener is notified when dialing a resolved outbound chain fails.
+type ConnectionFailureListener interface {
+	OnConnectionFailure(ctx context.Context)
+}
+
+type PreMatchOutboundGroup interface {
+	OutboundGroup
+	// selectOutbound resolves nested groups and returns nil when the selected outbound is not eligible for pre-match.
+	// Implementations must not advance consumptive selection state when selectOutbound returns nil, but may retain
+	// a stable mapping when it is required for the following L4 selection to replay the same outbound.
+	SelectPreMatchOutbound(metadata *InboundContext, selectOutbound func(Outbound) (Outbound, PreMatchAction)) (Outbound, PreMatchAction)
+}
+
+// PreMatchPeekableOutboundGroup optionally lets pre-match inspect the next
+// candidate outbound without consuming round-robin / fallback selection state
+// (for example, to resolve a FakeIP domain outside the selection lock) and then
+// commit that specific candidate deterministically once resolution finishes.
+type PreMatchPeekableOutboundGroup interface {
+	PreMatchOutboundGroup
+	PeekPreMatchOutbound(metadata *InboundContext, selectOutbound func(Outbound) (Outbound, PreMatchAction)) (Outbound, PreMatchAction)
+	CommitPreMatchOutbound(metadata *InboundContext, candidate Outbound, selectOutbound func(Outbound) (Outbound, PreMatchAction)) (Outbound, PreMatchAction)
+}
+
 type URLTestGroup interface {
 	OutboundGroup
 	URLTest(ctx context.Context) (map[string]uint16, error)

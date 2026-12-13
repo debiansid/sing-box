@@ -60,6 +60,7 @@ type Router struct {
 	platformInterface             adapter.PlatformInterface
 
 	quicSniffCache             *expiringmap.Map[quicSniffCacheKey, quicSniffResult]
+	preMatchLocalHandoff       preMatchLocalHandoffCache
 	defaultDomainMatchStrategy C.DomainMatchStrategy
 	reloadChan                 chan<- struct{}
 }
