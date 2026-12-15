@@ -1405,6 +1405,13 @@ func TestDomainOverridePortLocalEndpointUDP(t *testing.T) {
 	}
 }
 
+type failureListenerGroup struct {
+	adapter.Outbound
+	calls int
+}
+
+func (g *failureListenerGroup) OnConnectionFailure(context.Context) { g.calls++ }
+
 func TestLocalServiceErrorPreservesURLTestHistoryAndFailureListener(t *testing.T) {
 	ep := newTestLocalFlowEndpoint("ep-local", "172.16.3.2/24")
 	ep.dialErr = adapter.WrapLocalServiceError(errors.New("local connection refused"))

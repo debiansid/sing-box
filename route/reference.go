@@ -11,10 +11,16 @@ import (
 	"github.com/sagernet/sing-box/experimental/clashmode"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
+	F "github.com/sagernet/sing/common/format"
 	"github.com/sagernet/sing/common/observable"
 	"github.com/sagernet/sing/service"
 	"github.com/sagernet/sing/service/pause"
 )
+
+type domainResolverKey struct {
+	tag      string
+	endpoint bool
+}
 
 var (
 	_ adapter.LifecycleService               = (*ReferenceManager)(nil)
@@ -46,17 +52,23 @@ func NewReferenceManager(ctx context.Context, logger log.ContextLogger, options 
 		staticOutbounds = append(staticOutbounds, options.NTP.Detour)
 		staticTransports = append(staticTransports, domainResolverServer(options.NTP.DialerOptions))
 	}
-	domainResolvers := make(map[string]string)
-	for _, outboundOptions := range options.Outbounds {
-		dialerOptionsWrapper, isDialerOptionsWrapper := outboundOptions.Options.(option.DialerOptionsWrapper)
-		if isDialerOptionsWrapper {
-			domainResolvers[outboundOptions.Tag] = domainResolverServer(dialerOptionsWrapper.TakeDialerOptions())
+	domainResolvers := make(map[domainResolverKey][]string)
+	for i, outboundOptions := range options.Outbounds {
+		if resolvers := appendDomainResolver(nil, outboundOptions.Options); len(resolvers) > 0 {
+			tag := outboundOptions.Tag
+			if tag == "" {
+				tag = F.ToString(i)
+			}
+			domainResolvers[domainResolverKey{tag: tag}] = resolvers
 		}
 	}
-	for _, endpointOptions := range options.Endpoints {
-		dialerOptionsWrapper, isDialerOptionsWrapper := endpointOptions.Options.(option.DialerOptionsWrapper)
-		if isDialerOptionsWrapper {
-			domainResolvers[endpointOptions.Tag] = domainResolverServer(dialerOptionsWrapper.TakeDialerOptions())
+	for i, endpointOptions := range options.Endpoints {
+		if resolvers := appendDomainResolver(nil, endpointOptions.Options); len(resolvers) > 0 {
+			tag := endpointOptions.Tag
+			if tag == "" {
+				tag = F.ToString(i)
+			}
+			domainResolvers[domainResolverKey{tag: tag, endpoint: true}] = resolvers
 		}
 	}
 	for _, inboundOptions := range options.Inbounds {
@@ -92,6 +104,16 @@ func domainResolverServer(dialerOptions option.DialerOptions) string {
 		return ""
 	}
 	return dialerOptions.DomainResolver.Server
+}
+
+func appendDomainResolver(transports []string, rawOptions any) []string {
+	if wrapper, ok := rawOptions.(option.DialerOptionsWrapper); ok {
+		resolver := wrapper.TakeDialerOptions().DomainResolver
+		if resolver != nil && resolver.Server != "" {
+			transports = append(transports, resolver.Server)
+		}
+	}
+	return transports
 }
 
 func (m *ReferenceManager) Name() string {
@@ -200,8 +222,6 @@ func (m *ReferenceManager) update() {
 	httpClientManager := service.FromContext[adapter.HTTPClientManager](m.ctx)
 	certificateProviderManager := service.FromContext[adapter.CertificateProviderManager](m.ctx)
 
-	// Runtime rules retain configuration order. Disabled rules must not shadow
-	// later rules or the default outbound/transport during reference collection.
 	rules := m.rules
 	if router := service.FromContext[adapter.Router](m.ctx); router != nil {
 		rules = enabledRuleOptions(rules, router.Rules())
@@ -219,7 +239,7 @@ func (m *ReferenceManager) update() {
 		}
 	}
 	transportQueue = append(transportQueue, networkManager.DefaultOptions().DomainResolver)
-	if !collectRuleReferences(rules, mode, outboundManager, &outboundQueue, &transportQueue) {
+	if !collectRuleReferences(rules, mode, &outboundQueue, &transportQueue) {
 		defaultOutbound := outboundManager.Default()
 		if defaultOutbound != nil {
 			outboundQueue = append(outboundQueue, defaultOutbound.Tag())

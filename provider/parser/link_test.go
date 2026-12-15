@@ -2,7 +2,6 @@ package parser
 
 import (
 	"encoding/base64"
-	"strings"
 	"testing"
 
 	C "github.com/sagernet/sing-box/constant"
@@ -143,17 +142,14 @@ func TestParseHysteria2LinkOptions(t *testing.T) {
 	options := outbound.Options.(*option.Hysteria2OutboundOptions)
 	require.Equal(t, []string{"40000:50000"}, []string(options.ServerPorts))
 	require.Equal(t, "example.com", options.TLS.ServerName)
-	require.Equal(t, "AA:BB", options.TLS.CertificatePinSHA256)
 }
 
 func TestParseHysteria2LinkDisableSNI(t *testing.T) {
-	validPin := strings.Repeat("ab", 32)
 	testCases := []struct {
 		name           string
 		link           string
 		wantDisableSNI bool
 		wantServerName string
-		wantPin        string
 		wantInsecure   bool
 	}{
 		{
@@ -229,25 +225,10 @@ func TestParseHysteria2LinkDisableSNI(t *testing.T) {
 			wantServerName: "192.0.2.1",
 		},
 		{
-			name:           "pinSHA256 preserved",
-			link:           "hysteria2://password@192.0.2.1:443?sni=cert.example&pinSHA256=" + validPin + "&disable_sni=1",
-			wantDisableSNI: true,
-			wantServerName: "cert.example",
-			wantPin:        validPin,
-		},
-		{
 			name:           "insecure preserved",
 			link:           "hy2://password@node.example:443?insecure=1&disable_sni=1",
 			wantDisableSNI: true,
 			wantServerName: "node.example",
-			wantInsecure:   true,
-		},
-		{
-			name:           "pinSHA256 and insecure both preserved",
-			link:           "hy2://password@192.0.2.1:443?pinSHA256=" + validPin + "&insecure=1&disable_sni=1",
-			wantDisableSNI: true,
-			wantServerName: "192.0.2.1",
-			wantPin:        validPin,
 			wantInsecure:   true,
 		},
 	}
@@ -264,17 +245,15 @@ func TestParseHysteria2LinkDisableSNI(t *testing.T) {
 			require.True(t, options.TLS.Enabled)
 			require.Equal(t, tc.wantDisableSNI, options.TLS.DisableSNI)
 			require.Equal(t, tc.wantServerName, options.TLS.ServerName)
-			require.Equal(t, tc.wantPin, options.TLS.CertificatePinSHA256)
 			require.Equal(t, tc.wantInsecure, options.TLS.Insecure)
 		})
 	}
 }
 
 func TestParseSubscriptionHysteria2DisableSNIOverride(t *testing.T) {
-	validPin := strings.Repeat("cd", 32)
-	enabledLink := "hy2://password@192.0.2.1:443?sni=cert.example&pinSHA256=" + validPin + "&disable_sni=1#hy2-node"
-	unsetLink := "hy2://password@192.0.2.1:443?sni=cert.example&pinSHA256=" + validPin + "#hy2-node"
-	disabledLink := "hy2://password@192.0.2.1:443?sni=cert.example&pinSHA256=" + validPin + "&disable_sni=0#hy2-node"
+	enabledLink := "hy2://password@192.0.2.1:443?sni=cert.example&disable_sni=1#hy2-node"
+	unsetLink := "hy2://password@192.0.2.1:443?sni=cert.example#hy2-node"
+	disabledLink := "hy2://password@192.0.2.1:443?sni=cert.example&disable_sni=0#hy2-node"
 
 	testCases := []struct {
 		name           string
@@ -326,7 +305,6 @@ func TestParseSubscriptionHysteria2DisableSNIOverride(t *testing.T) {
 			require.True(t, options.TLS.Enabled)
 			require.Equal(t, tc.wantDisableSNI, options.TLS.DisableSNI)
 			require.Equal(t, "cert.example", options.TLS.ServerName)
-			require.Equal(t, validPin, options.TLS.CertificatePinSHA256)
 		})
 	}
 }

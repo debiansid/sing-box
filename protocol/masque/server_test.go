@@ -7,6 +7,7 @@ import (
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
+	"github.com/sagernet/sing/common/control"
 	"github.com/sagernet/sing/service"
 
 	"github.com/stretchr/testify/require"
@@ -180,4 +181,10 @@ func TestServerEndpointPreferredAddressReservedOwnership(t *testing.T) {
 	serverEp.started.Store(true)
 	// Reserved address is not reachable while owner is offline.
 	require.False(t, serverEp.PreferredAddress(nil, netip.MustParseAddr("10.80.1.8")))
+}
+
+type gsoTestNetworkManager struct{ adapter.NetworkManager }
+
+func (gsoTestNetworkManager) InterfaceFinder() control.InterfaceFinder {
+	return nil
 }

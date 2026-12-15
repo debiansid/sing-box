@@ -10,7 +10,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -82,8 +81,7 @@ func TestOverrideAnyTLSOptions(t *testing.T) {
 	}
 }
 
-func TestOverrideTLSOptionCertificatePinAndConflicts(t *testing.T) {
-	pin := strings.Repeat("ab", 32)
+func TestOverrideTLSOption(t *testing.T) {
 	outbounds := overrideOutbounds([]option.Outbound{{
 		Type: C.TypeTrojan,
 		Options: &option.TrojanOutboundOptions{
@@ -91,35 +89,17 @@ func TestOverrideTLSOptionCertificatePinAndConflicts(t *testing.T) {
 				TLS: &option.OutboundTLSOptions{
 					Enabled:    true,
 					ServerName: "example.com",
-					Insecure:   true,
+					Insecure:   false,
 				},
 			},
 		},
 	}}, nil, &option.OverrideTLSOptions{
-		CertificatePinSHA256: common.Ptr(pin),
+		ServerName: common.Ptr("override.example.com"),
+		Insecure:   common.Ptr(true),
 	}, nil, nil, "")
 	tlsOpts := outbounds[0].Options.(*option.TrojanOutboundOptions).TLS
-	require.Equal(t, pin, tlsOpts.CertificatePinSHA256)
-	_, err := tls.NewClient(context.Background(), logger.NOP(), "example.com", *tlsOpts)
-	require.NoError(t, err)
-
-	// Overriding pin onto a node that already specifies certificate triggers TLS conflict validation.
-	conflictOutbounds := overrideOutbounds([]option.Outbound{{
-		Type: C.TypeTrojan,
-		Options: &option.TrojanOutboundOptions{
-			OutboundTLSOptionsContainer: option.OutboundTLSOptionsContainer{
-				TLS: &option.OutboundTLSOptions{
-					Enabled:     true,
-					ServerName:  "example.com",
-					Certificate: []string{"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----"},
-				},
-			},
-		},
-	}}, nil, &option.OverrideTLSOptions{
-		CertificatePinSHA256: common.Ptr(pin),
-	}, nil, nil, "")
-	_, err = tls.NewClient(context.Background(), logger.NOP(), "example.com", *conflictOutbounds[0].Options.(*option.TrojanOutboundOptions).TLS)
-	require.ErrorContains(t, err, "conflict")
+	require.Equal(t, "override.example.com", tlsOpts.ServerName)
+	require.True(t, tlsOpts.Insecure)
 
 	// Disabling TLS via override clears TLS options cleanly.
 	disabled := overrideTLSOption(&option.OutboundTLSOptions{Enabled: true, ServerName: "example.com"}, &option.OverrideTLSOptions{
@@ -167,9 +147,8 @@ func TestParseBoxSubscriptionMalformedInputDoesNotPanic(t *testing.T) {
 	}
 }
 
-func TestOverrideOutboundsAppliesTLSPinToNaive(t *testing.T) {
+func TestOverrideOutboundsAppliesTLSOverrideToNaive(t *testing.T) {
 	t.Parallel()
-	const pin = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 	outbounds := []option.Outbound{
 		{
 			Type: C.TypeNaive,
@@ -188,15 +167,16 @@ func TestOverrideOutboundsAppliesTLSPinToNaive(t *testing.T) {
 			},
 		},
 	}
-	pinVal := pin
 	overridden := overrideOutbounds(outbounds, nil, &option.OverrideTLSOptions{
-		CertificatePinSHA256: &pinVal,
+		ServerName: common.Ptr("override.example.com"),
+		DisableSNI: common.Ptr(true),
 	}, nil, []string{"naive-node"}, "sub")
 	require.Len(t, overridden, 1)
 	naiveOpts, ok := overridden[0].Options.(*option.NaiveOutboundOptions)
 	require.True(t, ok)
 	require.NotNil(t, naiveOpts.TLS)
-	require.Equal(t, pin, naiveOpts.TLS.CertificatePinSHA256)
+	require.Equal(t, "override.example.com", naiveOpts.TLS.ServerName)
+	require.True(t, naiveOpts.TLS.DisableSNI)
 }
 
 func TestOverrideEndpoints(t *testing.T) {
@@ -442,10 +422,9 @@ func TestParseSubscriptionEndpointsIgnoreOverrideTLS(t *testing.T) {
 		payload,
 		&option.OverrideDialerOptions{BindInterface: common.Ptr("en0")},
 		&option.OverrideTLSOptions{
-			Enabled:              common.Ptr(false),
-			ServerName:           common.Ptr("override.example.com"),
-			Insecure:             common.Ptr(true),
-			CertificatePinSHA256: common.Ptr(strings.Repeat("ab", 32)),
+			Enabled:    common.Ptr(false),
+			ServerName: common.Ptr("override.example.com"),
+			Insecure:   common.Ptr(true),
 		},
 		nil,
 		&option.OverrideEndpointOptions{OnDemand: common.Ptr(true)},
@@ -808,8 +787,8 @@ func TestOverrideTLSOptionFullFieldCoverageAndHandshakePinning(t *testing.T) {
 		require.ErrorContains(t, handshakeErr, "unrecognized peer certificate")
 	})
 
-	// R2: inherited matching certificate_sha256 or certificate_pin_sha256 must not bypass overridden SPKI pin.
-	t.Run("spki_override_clears_inherited_cert_hash_and_pin", func(t *testing.T) {
+	// R2: inherited matching certificate_sha256 must not bypass overridden SPKI pin.
+	t.Run("spki_override_clears_inherited_cert_hash", func(t *testing.T) {
 		leafCertHash := sha256.Sum256(block.Bytes)
 		badHashes := badoption.Listable[[]byte]{badHash[:]}
 		nodes := overrideOutbounds([]option.Outbound{{
@@ -817,10 +796,9 @@ func TestOverrideTLSOptionFullFieldCoverageAndHandshakePinning(t *testing.T) {
 			Options: &option.TrojanOutboundOptions{
 				OutboundTLSOptionsContainer: option.OutboundTLSOptionsContainer{
 					TLS: &option.OutboundTLSOptions{
-						Enabled:              true,
-						ServerName:           "pin.example",
-						CertificateSHA256:    badoption.Listable[[]byte]{leafCertHash[:]},
-						CertificatePinSHA256: strings.Repeat("aa", 32),
+						Enabled:           true,
+						ServerName:        "pin.example",
+						CertificateSHA256: badoption.Listable[[]byte]{leafCertHash[:]},
 					},
 				},
 			},
@@ -829,7 +807,6 @@ func TestOverrideTLSOptionFullFieldCoverageAndHandshakePinning(t *testing.T) {
 		}, nil, nil, "")
 		mergedTLS := nodes[0].Options.(*option.TrojanOutboundOptions).TLS
 		require.Empty(t, mergedTLS.CertificateSHA256)
-		require.Empty(t, mergedTLS.CertificatePinSHA256)
 		tlsCfg, err := tls.NewClient(context.Background(), logger.NOP(), "pin.example", *mergedTLS)
 		require.NoError(t, err)
 		clientConn, serverConn := net.Pipe()

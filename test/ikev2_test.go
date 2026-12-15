@@ -719,7 +719,6 @@ func TestIKEv2OnDemandMultiAddressProbeFailover(t *testing.T) {
 			}},
 			DNSClientOptions: option.DNSClientOptions{
 				Strategy:        option.DomainStrategy(C.DomainStrategyIPv4Only),
-				RoundRobinCache: true,
 			},
 		}}
 

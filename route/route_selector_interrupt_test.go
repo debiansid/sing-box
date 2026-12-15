@@ -24,7 +24,7 @@ import (
 )
 
 func TestSelectorInterruptRoutedConnections(t *testing.T) {
-	for _, kind := range []string{"plain", "selector", "urltest", "loadbalance", "handler", "nested-handler"} {
+	for _, kind := range []string{"plain", "selector", "urltest", "handler", "nested-handler"} {
 		for _, network := range []string{N.NetworkTCP, N.NetworkUDP} {
 			for _, policy := range []string{"interrupt", "keep", "resource-download"} {
 				t.Run(kind+"/"+network+"/"+policy, func(t *testing.T) {
@@ -70,13 +70,6 @@ func TestSelectorInterruptRoutedConnections(t *testing.T) {
 						require.NoError(t, urltest.Start(adapter.StartStateStart, scope))
 
 						selected = urltest
-					case "loadbalance":
-						raw, err := group.NewLoadBalance(groupCtx, nil, logger, "loadbalance", option.LoadBalanceOutboundOptions{GroupCommonOption: option.GroupCommonOption{Outbounds: []string{"leaf"}}, Strategy: group.StrategyRoundRobin})
-						require.NoError(t, err)
-						balance := raw.(*group.LoadBalance)
-						require.NoError(t, balance.Start(adapter.StartStateStart, scope))
-
-						selected = balance
 					case "handler", "nested-handler":
 						handler = &selectorInterruptTestHandler{selectorInterruptTestOutbound: leaf}
 						selected = handler

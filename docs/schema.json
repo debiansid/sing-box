@@ -3692,6 +3692,14 @@
               "minimum": 0,
               "maximum": 65535
             },
+            "tcp_congestion_control": {
+              "type": "string",
+              "enum": [
+                "reno",
+                "cubic",
+                "bbr"
+              ]
+            },
             "system": {
               "type": "boolean"
             },
@@ -3923,6 +3931,14 @@
             "proxy_protocol_accept_no_header": {
               "type": "boolean"
             },
+            "tcp_congestion_control": {
+              "type": "string",
+              "enum": [
+                "reno",
+                "cubic",
+                "bbr"
+              ]
+            },
             "system": {
               "type": "boolean"
             },
@@ -4117,6 +4133,15 @@
             "tag": {
               "type": "string"
             },
+            "h3_congestion_control": {
+              "type": "string",
+              "enum": [
+                "new_reno",
+                "cubic",
+                "bbr",
+                "none"
+              ]
+            },
             "detour": {
               "type": "string",
               "x-tag-reference": "outbound"
@@ -4223,6 +4248,14 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 65535
+            },
+            "tcp_congestion_control": {
+              "type": "string",
+              "enum": [
+                "reno",
+                "cubic",
+                "bbr"
+              ]
             },
             "system": {
               "type": "boolean"
@@ -4862,6 +4895,15 @@
             "tag": {
               "type": "string"
             },
+            "h3_congestion_control": {
+              "type": "string",
+              "enum": [
+                "new_reno",
+                "cubic",
+                "bbr",
+                "none"
+              ]
+            },
             "listen": {
               "$ref": "#/$defs/IPAddress"
             },
@@ -4922,6 +4964,14 @@
             },
             "proxy_protocol_accept_no_header": {
               "type": "boolean"
+            },
+            "tcp_congestion_control": {
+              "type": "string",
+              "enum": [
+                "reno",
+                "cubic",
+                "bbr"
+              ]
             },
             "system": {
               "type": "boolean"
@@ -5052,7 +5102,39 @@
           "required": [
             "type"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "h3_congestion_control"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "const": 3
+                      },
+                      {
+                        "type": "array",
+                        "contains": {
+                          "const": 3
+                        }
+                      },
+                      {
+                        "enum": [
+                          []
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
         },
         {
           "type": "object",
@@ -5161,6 +5243,14 @@
             },
             "fallback_delay": {
               "$ref": "#/$defs/Duration"
+            },
+            "tcp_congestion_control": {
+              "type": "string",
+              "enum": [
+                "reno",
+                "cubic",
+                "bbr"
+              ]
             },
             "system": {
               "type": "boolean"
@@ -5449,6 +5539,14 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 65535
+            },
+            "tcp_congestion_control": {
+              "type": "string",
+              "enum": [
+                "reno",
+                "cubic",
+                "bbr"
+              ]
             },
             "system": {
               "type": "boolean"
@@ -5812,6 +5910,14 @@
             "proxy_protocol_accept_no_header": {
               "type": "boolean"
             },
+            "tcp_congestion_control": {
+              "type": "string",
+              "enum": [
+                "reno",
+                "cubic",
+                "bbr"
+              ]
+            },
             "system": {
               "type": "boolean"
             },
@@ -6130,6 +6236,14 @@
               "minimum": 0,
               "maximum": 4294967295
             },
+            "tcp_congestion_control": {
+              "type": "string",
+              "enum": [
+                "reno",
+                "cubic",
+                "bbr"
+              ]
+            },
             "udp_mapping": {
               "type": "string",
               "enum": [
@@ -6299,6 +6413,14 @@
               "type": "integer",
               "minimum": 0,
               "maximum": 4294967295
+            },
+            "tcp_congestion_control": {
+              "type": "string",
+              "enum": [
+                "reno",
+                "cubic",
+                "bbr"
+              ]
             },
             "udp_mapping": {
               "type": "string",
@@ -6598,6 +6720,14 @@
                 "type": "string"
               }
             },
+            "tcp_congestion_control": {
+              "type": "string",
+              "enum": [
+                "reno",
+                "cubic",
+                "bbr"
+              ]
+            },
             "system_interface": {
               "type": "boolean"
             },
@@ -6657,6 +6787,14 @@
             },
             "tag": {
               "type": "string"
+            },
+            "tcp_congestion_control": {
+              "type": "string",
+              "enum": [
+                "reno",
+                "cubic",
+                "bbr"
+              ]
             },
             "system": {
               "type": "boolean"
@@ -8151,6 +8289,14 @@
             "tag": {
               "type": "string"
             },
+            "h3_congestion_control": {
+              "type": "string",
+              "enum": [
+                "new_reno",
+                "cubic",
+                "bbr"
+              ]
+            },
             "listen": {
               "$ref": "#/$defs/IPAddress"
             },
@@ -8291,7 +8437,37 @@
           "required": [
             "type"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "h3_congestion_control"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "version": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "const": 3
+                      },
+                      {
+                        "type": "array",
+                        "contains": {
+                          "const": 3
+                        }
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "version"
+                ]
+              }
+            }
+          ]
         },
         {
           "type": "object",
@@ -13642,6 +13818,14 @@
             "tag": {
               "type": "string"
             },
+            "h3_congestion_control": {
+              "type": "string",
+              "enum": [
+                "new_reno",
+                "cubic",
+                "bbr"
+              ]
+            },
             "detour": {
               "type": "string",
               "x-tag-reference": "outbound"
@@ -13820,7 +14004,28 @@
           "required": [
             "type"
           ],
-          "additionalProperties": false
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "required": [
+                  "h3_congestion_control"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "version": {
+                    "enum": [
+                      3
+                    ]
+                  }
+                },
+                "required": [
+                  "version"
+                ]
+              }
+            }
+          ]
         },
         {
           "type": "object",
@@ -17897,9 +18102,6 @@
         "server_name": {
           "type": "string"
         },
-        "certificate_server_name": {
-          "type": "string"
-        },
         "insecure": {
           "type": "boolean"
         },
@@ -18045,9 +18247,6 @@
           ]
         },
         "client_key_path": {
-          "type": "string"
-        },
-        "certificate_pin_sha256": {
           "type": "string"
         },
         "fragment": {
