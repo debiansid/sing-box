@@ -54,9 +54,9 @@ jobs:
 
       - name: Test sing-box integration
         run: |
-          go test -tags with_ebpf \
+          go test -tags with_ebpf,badlinkname,tfogo_checklinkname0 -ldflags=-checklinkname=0 \
             ./adapter ./common/dialer ./common/listener ./common/udpio ./internal/ebpfcleanup ./protocol/ebpf ./daemon ./cmd/sing-box .
-          go test -run '^$' -tags with_ebpf,with_gvisor ./protocol/tailscale
+          go test -run '^$' -tags with_ebpf,with_gvisor,badlinkname,tfogo_checklinkname0 -ldflags=-checklinkname=0 ./protocol/tailscale
 
       # sing-ebpf carries the generated objects, verifier checks, map layout
       # checks and privileged packet-path fixtures. Run them with the exact
@@ -73,7 +73,7 @@ jobs:
           if [ "$sing_ebpf_sing_version" != "$selected_sing_version" ]; then
             echo "::notice::sing-ebpf has an older sing requirement; tests use sing-box's selected version"
           fi
-          go test -tags with_ebpf \
+          go test -tags with_ebpf,badlinkname,tfogo_checklinkname0 -ldflags=-checklinkname=0 \
             github.com/CHIZI-0618/sing-ebpf/... \
             ./protocol/ebpf
 
@@ -88,7 +88,7 @@ jobs:
           sudo env \
             "PATH=$PATH" \
             go test -v -count=1 -race \
-              -tags with_ebpf \
+              -tags with_ebpf,badlinkname,tfogo_checklinkname0 -ldflags=-checklinkname=0 \
               ./protocol/ebpf 2>&1 | tee verifier.log
 
       - name: Upload verifier log
