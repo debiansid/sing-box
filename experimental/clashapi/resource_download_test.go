@@ -2,52 +2,54 @@ package clashapi
 
 import (
 	"context"
-	"net/http"
+	"net"
 	"testing"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
 	"github.com/sagernet/sing-box/common/interrupt"
 	"github.com/sagernet/sing-box/log"
-	"github.com/sagernet/sing/service"
+	M "github.com/sagernet/sing/common/metadata"
 
 	"github.com/stretchr/testify/require"
 )
 
-type resourceDownloadTransport struct {
-	adapter.HTTPTransport
-	roundTrip func(*http.Request) (*http.Response, error)
+type resourceDownloadOutbound struct {
+	adapter.Outbound
+	dialContext func(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error)
 }
 
-func (t *resourceDownloadTransport) RoundTrip(r *http.Request) (*http.Response, error) {
-	return t.roundTrip(r)
-}
-func (*resourceDownloadTransport) CloseIdleConnections() {}
-
-type resourceDownloadManager struct {
-	adapter.HTTPClientManager
-	transport adapter.HTTPTransport
+func (o *resourceDownloadOutbound) Type() string { return "test" }
+func (o *resourceDownloadOutbound) Tag() string  { return "test-out" }
+func (o *resourceDownloadOutbound) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
+	return o.dialContext(ctx, network, destination)
 }
 
-func (m *resourceDownloadManager) DefaultTransport() adapter.HTTPTransport { return m.transport }
+type resourceDownloadOutboundManager struct {
+	adapter.OutboundManager
+	defaultOutbound adapter.Outbound
+}
+
+func (m *resourceDownloadOutboundManager) Default() adapter.Outbound { return m.defaultOutbound }
 
 func TestExternalUIResourceDownloadContext(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	deadline, _ := ctx.Deadline()
 	called := false
-	transport := &resourceDownloadTransport{roundTrip: func(r *http.Request) (*http.Response, error) {
+	isResourceDownload := false
+	outbound := &resourceDownloadOutbound{dialContext: func(dialCtx context.Context, _ string, _ M.Socksaddr) (net.Conn, error) {
 		called = true
-		require.True(t, interrupt.IsResourceDownloadFromContext(r.Context()))
-		actual, ok := r.Context().Deadline()
-		require.True(t, ok)
-		require.Equal(t, deadline, actual)
+		isResourceDownload = interrupt.IsResourceDownloadFromContext(dialCtx)
 		cancel()
-		require.ErrorIs(t, r.Context().Err(), context.Canceled)
-		return nil, r.Context().Err()
+		return nil, ctx.Err()
 	}}
-	ctx = service.ContextWith[adapter.HTTPClientManager](ctx, &resourceDownloadManager{transport: transport})
-	server := &Server{ctx: ctx, logger: log.NewNOPFactory().NewLogger("test"), externalUIDownloadURL: "https://example.com/dashboard.zip"}
+	server := &Server{
+		ctx:                   ctx,
+		logger:                log.NewNOPFactory().NewLogger("test"),
+		outbound:              &resourceDownloadOutboundManager{defaultOutbound: outbound},
+		externalUIDownloadURL: "https://example.com/dashboard.zip",
+	}
 	require.ErrorIs(t, server.downloadExternalUI(), context.Canceled)
 	require.True(t, called)
+	require.True(t, isResourceDownload)
 }

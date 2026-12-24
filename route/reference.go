@@ -51,17 +51,15 @@ func NewReferenceManager(ctx context.Context, logger log.ContextLogger, options 
 		staticOutbounds = append(staticOutbounds, options.NTP.Detour.Tag)
 		staticTransports = append(staticTransports, domainResolverServer(options.NTP.DialerOptions))
 	}
-	domainResolvers := make(map[string]string)
+	domainResolvers := make(map[domainResolverKey][]string)
 	for _, outboundOptions := range options.Outbounds {
-		dialerOptionsWrapper, isDialerOptionsWrapper := outboundOptions.Options.(option.DialerOptionsWrapper)
-		if isDialerOptionsWrapper {
-			domainResolvers[outboundOptions.Tag] = domainResolverServer(dialerOptionsWrapper.TakeDialerOptions())
+		if resolvers := appendDomainResolver(nil, outboundOptions.Options); len(resolvers) > 0 {
+			domainResolvers[domainResolverKey{tag: outboundOptions.Tag}] = resolvers
 		}
 	}
 	for _, endpointOptions := range options.Endpoints {
-		dialerOptionsWrapper, isDialerOptionsWrapper := endpointOptions.Options.(option.DialerOptionsWrapper)
-		if isDialerOptionsWrapper {
-			domainResolvers[endpointOptions.Tag] = domainResolverServer(dialerOptionsWrapper.TakeDialerOptions())
+		if resolvers := appendDomainResolver(nil, endpointOptions.Options); len(resolvers) > 0 {
+			domainResolvers[domainResolverKey{tag: endpointOptions.Tag, endpoint: true}] = resolvers
 		}
 	}
 	for _, inboundOptions := range options.Inbounds {
@@ -97,6 +95,17 @@ func domainResolverServer(dialerOptions option.DialerOptions) string {
 		return ""
 	}
 	return dialerOptions.DomainResolver.Server
+}
+
+func appendDomainResolver(resolvers []string, rawOptions any) []string {
+	dialerOptionsWrapper, isDialerOptionsWrapper := rawOptions.(option.DialerOptionsWrapper)
+	if !isDialerOptionsWrapper {
+		return resolvers
+	}
+	if server := domainResolverServer(dialerOptionsWrapper.TakeDialerOptions()); server != "" {
+		resolvers = append(resolvers, server)
+	}
+	return resolvers
 }
 
 func (m *ReferenceManager) Name() string {

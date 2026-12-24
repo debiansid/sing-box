@@ -17622,9 +17622,6 @@
         "server_name": {
           "type": "string"
         },
-        "certificate_server_name": {
-          "type": "string"
-        },
         "insecure": {
           "type": "boolean"
         },
@@ -17770,9 +17767,6 @@
           ]
         },
         "client_key_path": {
-          "type": "string"
-        },
-        "certificate_pin_sha256": {
           "type": "string"
         },
         "fragment": {

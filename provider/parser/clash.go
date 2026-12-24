@@ -844,18 +844,17 @@ func (t *TLSOptions) Build() *option.OutboundTLSOptions {
 		return nil
 	}
 	return &option.OutboundTLSOptions{
-		Enabled:              t.TLS,
-		ServerName:           t.SNI,
-		Insecure:             t.SkipCertVerify,
-		CertificatePinSHA256: t.Fingerprint,
-		ALPN:                 t.ALPN,
-		UTLS:                 clashClientFingerprint(t.ClientFingerprint),
-		Certificate:          trimStringArray(strings.Split(t.CustomCAString, "\n")),
-		CertificatePath:      t.CustomCA,
-		ECH:                  t.ECHOpts.Build(),
-		Reality:              t.RealityOpts.Build(),
-		KernelTx:             t.KernelTx,
-		KernelRx:             t.KernelRx,
+		Enabled:         t.TLS,
+		ServerName:      t.SNI,
+		Insecure:        t.SkipCertVerify,
+		ALPN:            t.ALPN,
+		UTLS:            clashClientFingerprint(t.ClientFingerprint),
+		Certificate:     trimStringArray(strings.Split(t.CustomCAString, "\n")),
+		CertificatePath: t.CustomCA,
+		ECH:             t.ECHOpts.Build(),
+		Reality:         t.RealityOpts.Build(),
+		KernelTx:        t.KernelTx,
+		KernelRx:        t.KernelRx,
 	}
 }
 

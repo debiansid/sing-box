@@ -767,8 +767,6 @@ func parseHysteria2Link(link string) (option.Outbound, error) {
 			}
 		case "alpn":
 			TLSOptions.ALPN = parseLinkALPN(value)
-		case "pinSHA256":
-			TLSOptions.CertificatePinSHA256 = value
 		case "insecure", "allowInsecure", "allow_insecure", "skip-cert-verify":
 			if value == "1" || value == "true" {
 				TLSOptions.Insecure = true

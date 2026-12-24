@@ -321,9 +321,6 @@ func overrideTLSOption(options *option.OutboundTLSOptions, overrideTLSOptions *o
 	if overrideTLSOptions.ServerName != nil {
 		options.ServerName = *overrideTLSOptions.ServerName
 	}
-	if overrideTLSOptions.CertificateServerName != nil {
-		options.CertificateServerName = *overrideTLSOptions.CertificateServerName
-	}
 	if overrideTLSOptions.Insecure != nil {
 		options.Insecure = *overrideTLSOptions.Insecure
 	}
@@ -361,9 +358,6 @@ func overrideTLSOption(options *option.OutboundTLSOptions, overrideTLSOptions *o
 		}
 		options.CertificatePublicKeySHA256 = hashes
 		options.CertificateSHA256 = nil
-		if overrideTLSOptions.CertificatePinSHA256 == nil {
-			options.CertificatePinSHA256 = ""
-		}
 	}
 	if overrideTLSOptions.ClientCertificate != nil {
 		options.ClientCertificate = slices.Clone(*overrideTLSOptions.ClientCertificate)
@@ -387,13 +381,6 @@ func overrideTLSOption(options *option.OutboundTLSOptions, overrideTLSOptions *o
 		options.ClientKeyPath = *overrideTLSOptions.ClientKeyPath
 		if overrideTLSOptions.ClientKey == nil {
 			options.ClientKey = nil
-		}
-	}
-	if overrideTLSOptions.CertificatePinSHA256 != nil {
-		options.CertificatePinSHA256 = *overrideTLSOptions.CertificatePinSHA256
-		if overrideTLSOptions.CertificatePublicKeySHA256 == nil {
-			options.CertificatePublicKeySHA256 = nil
-			options.CertificateSHA256 = nil
 		}
 	}
 	if overrideTLSOptions.Fragment != nil {
