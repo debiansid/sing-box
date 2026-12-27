@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -62,6 +63,8 @@ type Server struct {
 	externalUIDownloadURL    string
 	externalUIDownloadDetour string
 	externalUIAccess         sync.Mutex
+	started                   atomic.Bool
+	listenerAddr              net.Addr
 }
 
 func NewServer(ctx context.Context, logFactory log.ObservableFactory, options option.ClashAPIOptions) (adapter.LifecycleService, error) {
@@ -118,8 +121,8 @@ func NewServer(ctx context.Context, logFactory log.ObservableFactory, options op
 	chiRouter.Group(func(r chi.Router) {
 		r.Use(authentication(options.Secret))
 		r.Get("/", hello(options.ExternalUI != ""))
-		r.Get("/logs", getLogs(s.ctx, logFactory))
-		r.Get("/traffic", traffic(s.ctx, trafficManager))
+		r.Get("/logs", getLogs(logFactory))
+		r.Get("/traffic", traffic(trafficManager))
 		r.Get("/version", version)
 		r.Mount("/configs", configRouter(s, logFactory))
 		r.Mount("/proxies", proxyRouter(s, s.router))
@@ -161,7 +164,20 @@ func (s *Server) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		return nil
 	}
 	if s.externalController {
-		s.checkAndDownloadExternalUI(scope.Context())
+		serveCtx := scope.Context()
+		if err := serveCtx.Err(); err != nil {
+			return err
+		}
+		if !s.started.CompareAndSwap(false, true) {
+			return E.New("clash server already started")
+		}
+		s.httpServer.BaseContext = func(net.Listener) context.Context {
+			return serveCtx
+		}
+		s.checkAndDownloadExternalUI(serveCtx)
+		if err := serveCtx.Err(); err != nil {
+			return err
+		}
 		var (
 			listener net.Listener
 			err      error
@@ -177,6 +193,11 @@ func (s *Server) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		if err != nil {
 			return E.Cause(err, "external controller listen error")
 		}
+		if err = serveCtx.Err(); err != nil {
+			_ = listener.Close()
+			return err
+		}
+		s.listenerAddr = listener.Addr()
 		scope.Add(s.httpServer.Close)
 		s.logger.Info("restful api listening at ", listener.Addr())
 		go func() {
@@ -256,19 +277,23 @@ type Traffic struct {
 	Down int64 `json:"down"`
 }
 
-func traffic(ctx context.Context, trafficManager *trafficcontrol.Manager) func(w http.ResponseWriter, r *http.Request) {
+func traffic(trafficManager *trafficcontrol.Manager) func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
-		var conn net.Conn
+		var (
+			stream     *wsStream
+			httpStream *httpStreamWriter
+			ctx        = r.Context()
+		)
 		if r.Header.Get("Upgrade") == "websocket" {
 			var err error
-			conn, _, _, err = ws.UpgradeHTTP(r, w)
+			stream, err = upgradeWebSocket(w, r)
 			if err != nil {
 				return
 			}
-			defer conn.Close()
-		}
-
-		if conn == nil {
+			defer stream.Close()
+			ctx = stream.Context()
+		} else {
+			httpStream = newHTTPStreamWriter(w)
 			w.Header().Set("Content-Type", "application/json")
 			render.Status(r, http.StatusOK)
 		}
@@ -292,11 +317,10 @@ func traffic(ctx context.Context, trafficManager *trafficcontrol.Manager) func(w
 			if err != nil {
 				break
 			}
-			if conn == nil {
-				_, err = w.Write(buf.Bytes())
-				w.(http.Flusher).Flush()
+			if stream == nil {
+				err = httpStream.Write(buf.Bytes())
 			} else {
-				err = wsutil.WriteServerText(conn, buf.Bytes())
+				err = stream.WriteText(buf.Bytes())
 			}
 			if err != nil {
 				break
@@ -313,7 +337,7 @@ type Log struct {
 	Payload string `json:"payload"`
 }
 
-func getLogs(ctx context.Context, logFactory log.ObservableFactory) func(w http.ResponseWriter, r *http.Request) {
+func getLogs(logFactory log.ObservableFactory) func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 		levelText := r.URL.Query().Get("level")
 		if levelText == "" {
@@ -334,20 +358,36 @@ func getLogs(ctx context.Context, logFactory log.ObservableFactory) func(w http.
 		}
 		defer logFactory.UnSubscribe(subscription)
 
-		var conn net.Conn
-		var controls chan wsutil.Message
+		var (
+			stream     *wsStream
+			httpStream *httpStreamWriter
+			controls   chan wsutil.Message
+			ctx        = r.Context()
+		)
 		if r.Header.Get("Upgrade") == "websocket" {
-			wsConn, rw, _, err := ws.UpgradeHTTP(r, w)
-			if wsConn != nil {
-				defer wsConn.Close()
-			}
+			stream, err = upgradeWebSocket(w, r)
 			if err != nil {
 				return
 			}
-			conn = wsConn
+			ctx = stream.Context()
+			var source io.Reader = stream.conn
+			if stream.rw != nil && stream.rw.Reader != nil {
+				source = stream.rw.Reader
+			}
 			controls = make(chan wsutil.Message)
-			go readLogFrames(r.Context(), rw.Reader, controls)
+			readDone := make(chan struct{})
+			readCtx, cancelRead := context.WithCancel(ctx)
+			go func() {
+				defer close(readDone)
+				readLogFrames(readCtx, source, controls)
+			}()
+			defer func() {
+				cancelRead()
+				stream.Close()
+				<-readDone
+			}()
 		} else {
+			httpStream = newHTTPStreamWriter(w)
 			w.Header().Set("Content-Type", "application/json")
 			render.Status(r, http.StatusOK)
 		}
@@ -358,12 +398,10 @@ func getLogs(ctx context.Context, logFactory log.ObservableFactory) func(w http.
 			select {
 			case <-ctx.Done():
 				return
-			case <-r.Context().Done():
-				return
 			case <-done:
 				return
 			case message, open := <-controls:
-				if !open || wsutil.HandleClientControlMessage(conn, message) != nil {
+				if !open || stream.handleClientControlMessage(message) != nil {
 					return
 				}
 				continue
@@ -380,11 +418,10 @@ func getLogs(ctx context.Context, logFactory log.ObservableFactory) func(w http.
 			if err != nil {
 				break
 			}
-			if conn == nil {
-				_, err = w.Write(buf.Bytes())
-				w.(http.Flusher).Flush()
+			if stream == nil {
+				err = httpStream.Write(buf.Bytes())
 			} else {
-				err = wsutil.WriteServerText(conn, buf.Bytes())
+				err = stream.WriteText(buf.Bytes())
 			}
 
 			if err != nil {
