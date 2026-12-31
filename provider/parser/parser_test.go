@@ -10,7 +10,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -82,8 +81,7 @@ func TestOverrideAnyTLSOptions(t *testing.T) {
 	}
 }
 
-func TestOverrideTLSOptionCertificatePinAndConflicts(t *testing.T) {
-	pin := strings.Repeat("ab", 32)
+func TestOverrideTLSOption(t *testing.T) {
 	outbounds := overrideOutbounds([]option.Outbound{{
 		Type: C.TypeTrojan,
 		Options: &option.TrojanOutboundOptions{
@@ -91,35 +89,17 @@ func TestOverrideTLSOptionCertificatePinAndConflicts(t *testing.T) {
 				TLS: &option.OutboundTLSOptions{
 					Enabled:    true,
 					ServerName: "example.com",
-					Insecure:   true,
+					Insecure:   false,
 				},
 			},
 		},
 	}}, nil, &option.OverrideTLSOptions{
-		CertificatePinSHA256: common.Ptr(pin),
+		ServerName: common.Ptr("override.example.com"),
+		Insecure:   common.Ptr(true),
 	}, nil, nil, "")
 	tlsOpts := outbounds[0].Options.(*option.TrojanOutboundOptions).TLS
-	require.Equal(t, pin, tlsOpts.CertificatePinSHA256)
-	_, err := tls.NewClient(context.Background(), logger.NOP(), "example.com", *tlsOpts)
-	require.NoError(t, err)
-
-	// Overriding pin onto a node that already specifies certificate triggers TLS conflict validation.
-	conflictOutbounds := overrideOutbounds([]option.Outbound{{
-		Type: C.TypeTrojan,
-		Options: &option.TrojanOutboundOptions{
-			OutboundTLSOptionsContainer: option.OutboundTLSOptionsContainer{
-				TLS: &option.OutboundTLSOptions{
-					Enabled:     true,
-					ServerName:  "example.com",
-					Certificate: []string{"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----"},
-				},
-			},
-		},
-	}}, nil, &option.OverrideTLSOptions{
-		CertificatePinSHA256: common.Ptr(pin),
-	}, nil, nil, "")
-	_, err = tls.NewClient(context.Background(), logger.NOP(), "example.com", *conflictOutbounds[0].Options.(*option.TrojanOutboundOptions).TLS)
-	require.ErrorContains(t, err, "conflict")
+	require.Equal(t, "override.example.com", tlsOpts.ServerName)
+	require.True(t, tlsOpts.Insecure)
 
 	// Disabling TLS via override clears TLS options cleanly.
 	disabled := overrideTLSOption(&option.OutboundTLSOptions{Enabled: true, ServerName: "example.com"}, &option.OverrideTLSOptions{
@@ -167,9 +147,8 @@ func TestParseBoxSubscriptionMalformedInputDoesNotPanic(t *testing.T) {
 	}
 }
 
-func TestOverrideOutboundsAppliesTLSPinToNaive(t *testing.T) {
+func TestOverrideOutboundsAppliesTLSOverrideToNaive(t *testing.T) {
 	t.Parallel()
-	const pin = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
 	outbounds := []option.Outbound{
 		{
 			Type: C.TypeNaive,
@@ -188,15 +167,16 @@ func TestOverrideOutboundsAppliesTLSPinToNaive(t *testing.T) {
 			},
 		},
 	}
-	pinVal := pin
 	overridden := overrideOutbounds(outbounds, nil, &option.OverrideTLSOptions{
-		CertificatePinSHA256: &pinVal,
+		ServerName: common.Ptr("override.example.com"),
+		DisableSNI: common.Ptr(true),
 	}, nil, []string{"naive-node"}, "sub")
 	require.Len(t, overridden, 1)
 	naiveOpts, ok := overridden[0].Options.(*option.NaiveOutboundOptions)
 	require.True(t, ok)
 	require.NotNil(t, naiveOpts.TLS)
-	require.Equal(t, pin, naiveOpts.TLS.CertificatePinSHA256)
+	require.Equal(t, "override.example.com", naiveOpts.TLS.ServerName)
+	require.True(t, naiveOpts.TLS.DisableSNI)
 }
 
 func TestOverrideEndpoints(t *testing.T) {
@@ -222,14 +202,6 @@ func TestOverrideEndpoints(t *testing.T) {
 				Type: C.TypeTailscale,
 				Tag:  "ts",
 				Options: &option.TailscaleEndpointOptions{
-					DialerOptions: dialer,
-					OnDemand:      initialOnDemand,
-				},
-			},
-			{
-				Type: C.TypeNetBird,
-				Tag:  "nb",
-				Options: &option.NetBirdEndpointOptions{
 					DialerOptions: dialer,
 					OnDemand:      initialOnDemand,
 				},
@@ -299,8 +271,6 @@ func TestOverrideEndpoints(t *testing.T) {
 			return opts.DialerOptions, opts.OnDemand
 		case *option.TailscaleEndpointOptions:
 			return opts.DialerOptions, opts.OnDemand
-		case *option.NetBirdEndpointOptions:
-			return opts.DialerOptions, opts.OnDemand
 		case *option.MASQUEClientEndpointOptions:
 			return opts.DialerOptions, opts.OnDemand
 		case *option.OpenVPNClientEndpointOptions:
@@ -369,20 +339,20 @@ func TestOverrideEndpoints(t *testing.T) {
 				newEndpoints(tc.initialOnDemand),
 				tc.overrideDialer,
 				tc.overrideEP,
-				[]string{"upstream", "wg", "ts", "nb", "masque", "ovpn", "oc", "ikev2", "sstp", "masque-srv", "ikev2-srv", "sstp-srv"},
+				[]string{"upstream", "wg", "ts", "masque", "ovpn", "oc", "ikev2", "sstp", "masque-srv", "ikev2-srv", "sstp-srv"},
 				"sub",
 			)
-			require.Len(t, eps, 11)
-			for _, ep := range eps[:8] {
+			require.Len(t, eps, 10)
+			for _, ep := range eps[:7] {
 				dialerOpts, onDemand := extract(t, ep)
 				require.Equal(t, tc.wantOnDemand, onDemand, ep.Type)
-				require.Equal(t, option.OutboundReference{Tag: "sub/upstream"}, dialerOpts.Detour, ep.Type)
+				require.Equal(t, "sub/upstream", dialerOpts.Detour.Tag, ep.Type)
 				require.Equal(t, tc.wantBindIface, dialerOpts.BindInterface, ep.Type)
 				require.True(t, dialerOpts.ReuseAddr, ep.Type)
 			}
-			require.Equal(t, &option.MASQUEServerEndpointOptions{}, eps[8].Options)
-			require.Equal(t, &option.IKEv2ServerEndpointOptions{}, eps[9].Options)
-			require.Equal(t, &option.SSTPServerEndpointOptions{}, eps[10].Options)
+			require.Equal(t, &option.MASQUEServerEndpointOptions{}, eps[7].Options)
+			require.Equal(t, &option.IKEv2ServerEndpointOptions{}, eps[8].Options)
+			require.Equal(t, &option.SSTPServerEndpointOptions{}, eps[9].Options)
 		})
 	}
 }
@@ -452,10 +422,9 @@ func TestParseSubscriptionEndpointsIgnoreOverrideTLS(t *testing.T) {
 		payload,
 		&option.OverrideDialerOptions{BindInterface: common.Ptr("en0")},
 		&option.OverrideTLSOptions{
-			Enabled:              common.Ptr(false),
-			ServerName:           common.Ptr("override.example.com"),
-			Insecure:             common.Ptr(true),
-			CertificatePinSHA256: common.Ptr(strings.Repeat("ab", 32)),
+			Enabled:    common.Ptr(false),
+			ServerName: common.Ptr("override.example.com"),
+			Insecure:   common.Ptr(true),
 		},
 		nil,
 		&option.OverrideEndpointOptions{OnDemand: common.Ptr(true)},
@@ -544,7 +513,7 @@ func TestOverrideEndpointsPreservesExternalDetour(t *testing.T) {
 	_, endpoints, err := ParseSubscription(
 		ctx,
 		payload,
-		&option.OverrideDialerOptions{Detour: common.Ptr(option.OutboundReference{Tag: "fallback-egress"})},
+		&option.OverrideDialerOptions{Detour: &option.OutboundReference{Tag: "fallback-egress"}},
 		nil,
 		nil,
 		&option.OverrideEndpointOptions{OnDemand: common.Ptr(true)},
@@ -554,23 +523,23 @@ func TestOverrideEndpointsPreservesExternalDetour(t *testing.T) {
 	require.Len(t, endpoints, 5)
 
 	mq := endpoints[0].Options.(*option.MASQUEClientEndpointOptions)
-	require.Equal(t, option.OutboundReference{Tag: "corp-egress"}, mq.Detour)
+	require.Equal(t, "corp-egress", mq.Detour.Tag)
 	require.True(t, mq.OnDemand)
 
 	ovpn := endpoints[1].Options.(*option.OpenVPNClientEndpointOptions)
-	require.Equal(t, option.OutboundReference{Tag: "corp-egress"}, ovpn.Detour)
+	require.Equal(t, "corp-egress", ovpn.Detour.Tag)
 	require.True(t, ovpn.OnDemand)
 
 	oc := endpoints[2].Options.(*option.OpenConnectEndpointOptions)
-	require.Equal(t, option.OutboundReference{Tag: "corp-egress"}, oc.Detour)
+	require.Equal(t, "corp-egress", oc.Detour.Tag)
 	require.True(t, oc.OnDemand)
 
 	sstp := endpoints[3].Options.(*option.SSTPClientEndpointOptions)
-	require.Equal(t, option.OutboundReference{Tag: "corp-egress"}, sstp.Detour)
+	require.Equal(t, "corp-egress", sstp.Detour.Tag)
 	require.True(t, sstp.OnDemand)
 
 	mqEmpty := endpoints[4].Options.(*option.MASQUEClientEndpointOptions)
-	require.Equal(t, option.OutboundReference{Tag: "fallback-egress"}, mqEmpty.Detour)
+	require.Equal(t, "fallback-egress", mqEmpty.Detour.Tag)
 	require.True(t, mqEmpty.OnDemand)
 }
 
@@ -818,8 +787,8 @@ func TestOverrideTLSOptionFullFieldCoverageAndHandshakePinning(t *testing.T) {
 		require.ErrorContains(t, handshakeErr, "unrecognized peer certificate")
 	})
 
-	// R2: inherited matching certificate_sha256 or certificate_pin_sha256 must not bypass overridden SPKI pin.
-	t.Run("spki_override_clears_inherited_cert_hash_and_pin", func(t *testing.T) {
+	// R2: inherited matching certificate_sha256 must not bypass overridden SPKI pin.
+	t.Run("spki_override_clears_inherited_cert_hash", func(t *testing.T) {
 		leafCertHash := sha256.Sum256(block.Bytes)
 		badHashes := badoption.Listable[[]byte]{badHash[:]}
 		nodes := overrideOutbounds([]option.Outbound{{
@@ -827,10 +796,9 @@ func TestOverrideTLSOptionFullFieldCoverageAndHandshakePinning(t *testing.T) {
 			Options: &option.TrojanOutboundOptions{
 				OutboundTLSOptionsContainer: option.OutboundTLSOptionsContainer{
 					TLS: &option.OutboundTLSOptions{
-						Enabled:              true,
-						ServerName:           "pin.example",
-						CertificateSHA256:    badoption.Listable[[]byte]{leafCertHash[:]},
-						CertificatePinSHA256: strings.Repeat("aa", 32),
+						Enabled:           true,
+						ServerName:        "pin.example",
+						CertificateSHA256: badoption.Listable[[]byte]{leafCertHash[:]},
 					},
 				},
 			},
@@ -839,7 +807,6 @@ func TestOverrideTLSOptionFullFieldCoverageAndHandshakePinning(t *testing.T) {
 		}, nil, nil, "")
 		mergedTLS := nodes[0].Options.(*option.TrojanOutboundOptions).TLS
 		require.Empty(t, mergedTLS.CertificateSHA256)
-		require.Empty(t, mergedTLS.CertificatePinSHA256)
 		tlsCfg, err := tls.NewClient(context.Background(), logger.NOP(), "pin.example", *mergedTLS)
 		require.NoError(t, err)
 		clientConn, serverConn := net.Pipe()
@@ -908,137 +875,4 @@ func TestOverrideTLSOptionFullFieldCoverageAndHandshakePinning(t *testing.T) {
 		_ = clientConn.Close()
 		<-serverDone
 	})
-}
-
-func TestOverrideEndpointsTailscaleNestedDialers(t *testing.T) {
-	t.Parallel()
-	epReg := endpoint.NewRegistry()
-	endpoint.Register[option.TailscaleEndpointOptions](epReg, C.TypeTailscale, nil)
-	outReg := outbound.NewRegistry()
-	outbound.Register[option.TrojanOutboundOptions](outReg, C.TypeTrojan, nil)
-
-	ctx := service.ContextWith[option.EndpointOptionsRegistry](t.Context(), epReg)
-	ctx = service.ContextWith[option.OutboundOptionsRegistry](ctx, outReg)
-	const payload = `{
-		"outbounds": [
-			{
-				"type": "trojan",
-				"tag": "relay",
-				"server": "192.0.2.10",
-				"server_port": 443,
-				"password": "secret"
-			}
-		],
-		"endpoints": [
-			{
-				"type": "tailscale",
-				"tag": "ts",
-				"detour": "relay",
-				"derp_dialer": {
-					"detour": "relay",
-					"bind_interface": "eth1"
-				},
-				"wireguard_dialer": {
-					"detour": "corp-egress"
-				}
-			}
-		]
-	}`
-
-	_, endpoints, err := ParseSubscription(
-		ctx,
-		payload,
-		&option.OverrideDialerOptions{
-			BindInterface: new("en0"),
-			Detour:        new(option.OutboundReference{Tag: "fallback-egress"}),
-		},
-		nil,
-		nil,
-		nil,
-		"sub",
-	)
-	require.NoError(t, err)
-	require.Len(t, endpoints, 1)
-
-	ts := endpoints[0].Options.(*option.TailscaleEndpointOptions)
-	require.Equal(t, option.OutboundReference{Tag: "sub/relay"}, ts.Detour)
-	require.Equal(t, "en0", ts.BindInterface)
-	require.NotNil(t, ts.DERPDialer)
-	require.Equal(t, option.OutboundReference{Tag: "sub/relay"}, ts.DERPDialer.Detour)
-	require.Equal(t, "eth1", ts.DERPDialer.BindInterface)
-	require.NotNil(t, ts.WireGuardDialer)
-	require.Equal(t, option.OutboundReference{Tag: "corp-egress"}, ts.WireGuardDialer.Detour)
-	require.Empty(t, ts.WireGuardDialer.BindInterface)
-}
-
-func TestOverrideEndpointsNetBirdNestedDialers(t *testing.T) {
-	t.Parallel()
-	epReg := endpoint.NewRegistry()
-	endpoint.Register[option.NetBirdEndpointOptions](epReg, C.TypeNetBird, nil)
-	outReg := outbound.NewRegistry()
-	outbound.Register[option.TrojanOutboundOptions](outReg, C.TypeTrojan, nil)
-
-	ctx := service.ContextWith[option.EndpointOptionsRegistry](t.Context(), epReg)
-	ctx = service.ContextWith[option.OutboundOptionsRegistry](ctx, outReg)
-	const payload = `{
-		"outbounds": [
-			{
-				"type": "trojan",
-				"tag": "relay",
-				"server": "192.0.2.10",
-				"server_port": 443,
-				"password": "secret"
-			}
-		],
-		"endpoints": [
-			{
-				"type": "netbird",
-				"tag": "nb-ext",
-				"detour": "corp-control",
-				"relay_dialer": {
-					"detour": "relay",
-					"bind_interface": "eth1"
-				},
-				"wireguard_dialer": {
-					"detour": "corp-wg"
-				}
-			},
-			{
-				"type": "netbird",
-				"tag": "nb-int",
-				"detour": "relay"
-			}
-		]
-	}`
-
-	_, endpoints, err := ParseSubscription(
-		ctx,
-		payload,
-		&option.OverrideDialerOptions{
-			BindInterface: new("en0"),
-			Detour:        new(option.OutboundReference{Tag: "fallback-egress"}),
-		},
-		nil,
-		nil,
-		&option.OverrideEndpointOptions{OnDemand: new(true)},
-		"sub",
-	)
-	require.NoError(t, err)
-	require.Len(t, endpoints, 2)
-
-	nbExt := endpoints[0].Options.(*option.NetBirdEndpointOptions)
-	require.Equal(t, option.OutboundReference{Tag: "corp-control"}, nbExt.Detour)
-	require.Equal(t, "en0", nbExt.BindInterface)
-	require.True(t, nbExt.OnDemand)
-	require.NotNil(t, nbExt.RelayDialer)
-	require.Equal(t, option.OutboundReference{Tag: "sub/relay"}, nbExt.RelayDialer.Detour)
-	require.Equal(t, "eth1", nbExt.RelayDialer.BindInterface)
-	require.NotNil(t, nbExt.WireGuardDialer)
-	require.Equal(t, option.OutboundReference{Tag: "corp-wg"}, nbExt.WireGuardDialer.Detour)
-	require.Empty(t, nbExt.WireGuardDialer.BindInterface)
-
-	nbInt := endpoints[1].Options.(*option.NetBirdEndpointOptions)
-	require.Equal(t, option.OutboundReference{Tag: "sub/relay"}, nbInt.Detour)
-	require.Equal(t, "en0", nbInt.BindInterface)
-	require.True(t, nbInt.OnDemand)
 }

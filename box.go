@@ -289,7 +289,6 @@ func New(options Options) (*Box, error) {
 		baseServices = append(baseServices, clashMode)
 	}
 	referenceManager := route.NewReferenceManager(ctx, logFactory.NewLogger("reference"), options.Options)
-	service.MustRegister[adapter.DomainResolverReferenceTracker](ctx, referenceManager)
 	runtimeServices = append(runtimeServices, referenceManager)
 	ntpOptions := common.PtrValueOrDefault(options.NTP)
 	var timeService *tls.TimeServiceWrapper

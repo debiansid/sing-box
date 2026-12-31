@@ -1002,11 +1002,10 @@ func (t *TLSOptions) Build() *option.OutboundTLSOptions {
 	}
 	return &option.OutboundTLSOptions{
 		Enabled:              t.TLS,
-		ServerName:           t.SNI,
-		Insecure:             t.SkipCertVerify,
-		CertificatePinSHA256: t.Fingerprint,
-		ALPN:                 t.ALPN,
-		UTLS:                 clashClientFingerprint(t.ClientFingerprint),
+		ServerName: t.SNI,
+		Insecure:   t.SkipCertVerify,
+		ALPN:       t.ALPN,
+		UTLS:       clashClientFingerprint(t.ClientFingerprint),
 		Certificate:          trimStringArray(strings.Split(t.CustomCAString, "\n")),
 		CertificatePath:      t.CustomCA,
 		ECH:                  t.ECHOpts.Build(),

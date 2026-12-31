@@ -203,7 +203,6 @@ type _OverrideTLSOptions struct {
 	Enabled                    *bool                                `json:"enabled,omitempty"`
 	DisableSNI                 *bool                                `json:"disable_sni,omitempty"`
 	ServerName                 *string                              `json:"server_name,omitempty"`
-	CertificateServerName      *string                              `json:"certificate_server_name,omitempty"`
 	Insecure                   *bool                                `json:"insecure,omitempty"`
 	ALPN                       *badoption.Listable[string]          `json:"alpn,omitempty"`
 	MinVersion                 *string                              `json:"min_version,omitempty"`
@@ -217,7 +216,6 @@ type _OverrideTLSOptions struct {
 	ClientCertificatePath      *string                              `json:"client_certificate_path,omitempty"`
 	ClientKey                  *badoption.Listable[string]          `json:"client_key,omitempty"`
 	ClientKeyPath              *string                              `json:"client_key_path,omitempty"`
-	CertificatePinSHA256       *string                              `json:"certificate_pin_sha256,omitempty"`
 	Fragment                   *TLSFragment                         `json:"fragment,omitempty"`
 	FragmentFallbackDelay      *badoption.Duration                  `json:"fragment_fallback_delay,omitempty"`
 	KernelTx                   *bool                                `json:"kernel_tx,omitempty"`
