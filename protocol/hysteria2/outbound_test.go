@@ -321,41 +321,6 @@ func TestHysteria2DisableSNIHandshake(t *testing.T) {
 		require.Zero(t, srv.authCount.Load())
 	})
 
-	t.Run("CertificateServerName with visible SNI and with disable_sni", func(t *testing.T) {
-		srv := startHysteria2TestServer(t, dnsBundle.tlsCert, password)
-
-		visibleOpts := parseHysteria2LinkOptions(t, fmt.Sprintf("hy2://%s@127.0.0.1:%d?sni=wire.example", password, srv.port))
-		visibleOpts.TLS.Certificate = []string{dnsBundle.rootPEM}
-		visibleOpts.TLS.CertificateServerName = "cert.example"
-		require.NoError(t, dialHysteria2Handshake(t, visibleOpts))
-		hello := readHello(t, srv.helloCh)
-		require.Equal(t, "wire.example", hello.serverName)
-		require.Contains(t, hello.extensions, chromeTrustAnchorsExt)
-		_ = readAuth(t, srv.authCh)
-
-		wrongVisible := visibleOpts
-		tlsCopy := *visibleOpts.TLS
-		tlsCopy.CertificateServerName = "wrong.example"
-		wrongVisible.TLS = &tlsCopy
-		err := dialHysteria2Handshake(t, wrongVisible)
-		require.Error(t, err)
-		var hostErr x509.HostnameError
-		require.ErrorAs(t, err, &hostErr)
-		hello = readHello(t, srv.helloCh)
-		require.Equal(t, "wire.example", hello.serverName)
-		require.Equal(t, int32(1), srv.authCount.Load())
-
-		disabledOpts := parseHysteria2LinkOptions(t, fmt.Sprintf("hy2://%s@127.0.0.1:%d?sni=ignored.example&disable_sni=1", password, srv.port))
-		disabledOpts.TLS.Certificate = []string{dnsBundle.rootPEM}
-		disabledOpts.TLS.CertificateServerName = "cert.example"
-		require.NoError(t, dialHysteria2Handshake(t, disabledOpts))
-		hello = readHello(t, srv.helloCh)
-		require.Empty(t, hello.serverName)
-		require.NotContains(t, hello.extensions, sniExtensionID)
-		_ = readAuth(t, srv.authCh)
-		require.Equal(t, int32(2), srv.authCount.Load())
-	})
-
 	t.Run("IP host without sni verifies IP SAN under disable_sni=1", func(t *testing.T) {
 		ipSrv := startHysteria2TestServer(t, ipBundle.tlsCert, password)
 		okOpts := parseHysteria2LinkOptions(t, fmt.Sprintf("hy2://%s@127.0.0.1:%d?disable_sni=1", password, ipSrv.port))

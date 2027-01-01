@@ -15258,9 +15258,6 @@
         "server_name": {
           "type": "string"
         },
-        "certificate_server_name": {
-          "type": "string"
-        },
         "insecure": {
           "type": "boolean"
         },
@@ -16989,8 +16986,8 @@
                 {
                   "type": "string",
                   "examples": [
-                    "http://sing-box-dashboard.sagernet.org/",
-                    "https://sing-box-dashboard.sagernet.org/"
+                    "http://sing-box-dashboard.sagernet.org",
+                    "https://sing-box-dashboard.sagernet.org"
                   ]
                 },
                 {
@@ -16998,8 +16995,8 @@
                   "items": {
                     "type": "string",
                     "examples": [
-                      "http://sing-box-dashboard.sagernet.org/",
-                      "https://sing-box-dashboard.sagernet.org/"
+                      "http://sing-box-dashboard.sagernet.org",
+                      "https://sing-box-dashboard.sagernet.org"
                     ]
                   }
                 }
