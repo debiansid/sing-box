@@ -249,18 +249,10 @@ func New(options Options) (instance *Box, err error) {
 	if err != nil {
 		return nil, E.Cause(err, "initialize network manager")
 	}
-	if err = dialer.PrepareEBPFSelfBypass(networkManager, options.Inbounds); err != nil {
+	if err = prepareEBPFSockets(networkManager, options.Inbounds); err != nil {
 		return nil, E.Cause(err, "prepare eBPF self-bypass")
 	}
-	selfBypassOwnerTransferred := false
-	defer func() {
-		if selfBypassOwnerTransferred {
-			return
-		}
-		if closeErr := dialer.CloseUnclaimedEBPFSelfBypass(networkManager); closeErr != nil {
-			err = E.Errors(err, E.Cause(closeErr, "rollback eBPF self-bypass"))
-		}
-	}()
+	defer func() { err = finishEBPFSetup(networkManager, instance, err) }()
 	service.MustRegister[adapter.NetworkManager](ctx, networkManager)
 	for _, detour := range []option.OutboundReference{
 		common.PtrValueOrDefault(routeOptions.GeoIP).DownloadDetour,
@@ -571,16 +563,6 @@ func New(options Options) (instance *Box, err error) {
 		scope:               adapter.NewScope(ctx, logFactory.Logger()),
 	}
 	service.MustRegister[adapter.BoxCloser](ctx, instance)
-	// Registered first so that it runs last on Close, after the inbounds:
-	// release a prepared eBPF self-bypass that no inbound claimed and retry
-	// resources retained by failed eBPF closes before this box disappears.
-	instance.scope.Add(func() error {
-		return E.Errors(
-			dialer.CloseUnclaimedEBPFSelfBypass(networkManager),
-			retryRetainedEBPFResourcesOnClose(),
-		)
-	})
-	selfBypassOwnerTransferred = true
 	return instance, nil
 }
 
