@@ -12,6 +12,14 @@ import (
 	F "github.com/sagernet/sing/common/format"
 )
 
+type FindLevel uint8
+
+const (
+	FindLevelNone FindLevel = iota
+	FindLevelOwner
+	FindLevelPath
+)
+
 type Searcher interface {
 	FindProcessInfo(ctx context.Context, network string, source netip.AddrPort, destination netip.AddrPort) (*adapter.ConnectionOwner, error)
 	ResetCache()
@@ -30,11 +38,15 @@ func FindProcessInfo(searcher Searcher, ctx context.Context, network string, sou
 	if err != nil {
 		return nil, err
 	}
+	completeUserName(info)
+	return info, nil
+}
+
+func completeUserName(info *adapter.ConnectionOwner) {
 	if info.UserId != -1 && info.UserName == "" {
 		osUser, _ := user.LookupId(F.ToString(info.UserId))
 		if osUser != nil {
 			info.UserName = osUser.Username
 		}
 	}
-	return info, nil
 }

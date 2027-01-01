@@ -171,11 +171,9 @@ func NewDNSPacketConnection(ctx context.Context, router adapter.DNSRouter, conn 
 func newDNSPacketConnection(ctx context.Context, router adapter.DNSRouter, conn N.PacketConn, readWaiter N.PacketReadWaiter, readCounters []N.CountFunc, cached []*N.PacketBuffer, metadata adapter.InboundContext) error {
 	frontHeadroom := N.CalculateFrontHeadroom(conn)
 	rearHeadroom := N.CalculateRearHeadroom(conn)
-	fastClose, cancel := context.WithCancelCause(ctx)
-	timeout := canceler.New(fastClose, cancel, C.DNSTimeout)
 	var writeAccess sync.Mutex
-	var group task.Group
-	group.Append0(func(_ context.Context) error {
+	return runPacketSession(ctx, conn, readWaiter, C.DNSTimeout, func(session *packetSession, cancel context.CancelCauseFunc) error {
+		defer func() { N.ReleaseMultiPacketBuffer(cached) }()
 		for {
 			var (
 				message     mDNS.Msg
@@ -198,7 +196,7 @@ func newDNSPacketConnection(ctx context.Context, router adapter.DNSRouter, conn 
 					return err
 				}
 			} else {
-				buffer, destination, err = readWaiter.WaitReadPacket()
+				buffer, destination, err = session.WaitReadPacket()
 				if err != nil {
 					cancel(err)
 					return err
@@ -212,7 +210,7 @@ func newDNSPacketConnection(ctx context.Context, router adapter.DNSRouter, conn 
 					cancel(err)
 					return err
 				}
-				timeout.Update()
+				session.Update()
 			}
 			metadataInQuery := metadata
 			router.ExchangeAsync(adapter.WithContext(ctx, &metadataInQuery), &message, adapter.DNSQueryOptions{}, func(response *mDNS.Msg, err error) {
@@ -220,7 +218,7 @@ func newDNSPacketConnection(ctx context.Context, router adapter.DNSRouter, conn 
 					cancel(err)
 					return
 				}
-				timeout.Update()
+				session.Update()
 				responseBuffer, truncateErr := dns.TruncateDNSMessage(&message, response, frontHeadroom, rearHeadroom)
 				if truncateErr != nil {
 					cancel(truncateErr)
@@ -235,8 +233,4 @@ func newDNSPacketConnection(ctx context.Context, router adapter.DNSRouter, conn 
 			})
 		}
 	})
-	group.Cleanup(func() {
-		conn.Close()
-	})
-	return group.Run(fastClose)
 }

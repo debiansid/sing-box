@@ -34,6 +34,7 @@ import (
 var _ adapter.NetworkManager = (*NetworkManager)(nil)
 
 type NetworkManager struct {
+	ebpfSelfBypassState
 	ctx                     context.Context
 	logger                  logger.ContextLogger
 	router                  adapter.Router

@@ -35,19 +35,25 @@ type Listener struct {
 	oobPacketHandler         adapter.OOBPacketHandler
 	threadUnsafePacketWriter bool
 	disablePacketOutput      bool
+	disableLog               bool
 	setSystemProxy           bool
 	systemProxySOCKS         bool
 	tproxy                   bool
+	socketControl            control.Func
+	disableMultipathTCP      bool
 
-	tcpListener          net.Listener
-	systemProxy          settings.SystemProxy
-	udpConn              *net.UDPConn
-	udpAddr              M.Socksaddr
+	tcpListener net.Listener
+	systemProxy settings.SystemProxy
+	udpConn     *net.UDPConn
+	udpOwner    net.PacketConn
+	udpAddr     M.Socksaddr
+	udpBatchState
 	packetOutbound       chan *N.PacketBuffer
 	packetOutboundClosed chan struct{}
 	shutdown             atomic.Bool
 	interfaceAccess      sync.Mutex
 	interfaceCallbacks   []*list.Element[control.InterfaceUpdateCallback]
+	udpRegistrationState
 }
 
 type Options struct {
@@ -60,15 +66,22 @@ type Options struct {
 	OOBPacketHandler         adapter.OOBPacketHandler
 	ThreadUnsafePacketWriter bool
 	DisablePacketOutput      bool
-	SetSystemProxy           bool
-	SystemProxySOCKS         bool
-	TProxy                   bool
+	// Skip automatic registration when the socket owner manages self-bypass.
+	DisableSelfBypass bool
+	DisableLog        bool
+	SetSystemProxy    bool
+	SystemProxySOCKS  bool
+	TProxy            bool
+	SocketControl     control.Func
+	// DisableMultipathTCP forces plain TCP for internal listeners that cannot
+	// benefit from MPTCP, even when the Go runtime defaults listeners to MPTCP.
+	DisableMultipathTCP bool
 }
 
 func New(
 	options Options,
 ) *Listener {
-	return &Listener{
+	l := &Listener{
 		ctx:                      options.Context,
 		logger:                   options.Logger,
 		network:                  options.Network,
@@ -78,10 +91,15 @@ func New(
 		oobPacketHandler:         options.OOBPacketHandler,
 		threadUnsafePacketWriter: options.ThreadUnsafePacketWriter,
 		disablePacketOutput:      options.DisablePacketOutput,
+		disableLog:               options.DisableLog,
 		setSystemProxy:           options.SetSystemProxy,
 		systemProxySOCKS:         options.SystemProxySOCKS,
 		tproxy:                   options.TProxy,
+		socketControl:            options.SocketControl,
+		disableMultipathTCP:      options.DisableMultipathTCP,
 	}
+	l.initUDPRegistration(options.DisableSelfBypass)
+	return l
 }
 
 func (l *Listener) Start() error {
@@ -134,7 +152,9 @@ func (l *Listener) Close() error {
 		for _, element := range l.interfaceCallbacks {
 			interfaceFinder.UnregisterInterfaceUpdateCallback(element)
 		}
+		l.interfaceCallbacks = nil
 	}
+	owner := l.udpOwner
 	l.interfaceAccess.Unlock()
 	var err error
 	if l.systemProxy != nil {
@@ -145,7 +165,7 @@ func (l *Listener) Close() error {
 	}
 	return E.Errors(err, common.Close(
 		l.tcpListener,
-		common.PtrOrNil(l.udpConn),
+		owner,
 	))
 }
 
@@ -204,6 +224,11 @@ func (l *Listener) followBindInterface() (control.Func, func(conn syscall.Conn))
 			}).Index)
 		})
 		l.interfaceAccess.Lock()
+		if l.shutdown.Load() {
+			l.interfaceAccess.Unlock()
+			interfaceFinder.UnregisterInterfaceUpdateCallback(element)
+			return
+		}
 		l.interfaceCallbacks = append(l.interfaceCallbacks, element)
 		l.interfaceAccess.Unlock()
 		iif, err := interfaceFinder.ByName(interfaceName)

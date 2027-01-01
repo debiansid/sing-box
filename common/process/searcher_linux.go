@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -21,6 +22,8 @@ import (
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/contrab/freelru"
 	"github.com/sagernet/sing/contrab/maphash"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -91,18 +94,34 @@ func (s *linuxSearcher) FindProcessInfo(ctx context.Context, network string, sou
 	} else if !C.IsAndroid || !strings.HasPrefix(processPath, "/system/bin/app_process") {
 		processInfo.ProcessPath = processPath
 	}
-	if s.packageManager != nil {
-		appID := uid % 100000
-		var packageNames []string
-		if sharedPackage, loaded := s.packageManager.SharedPackageByID(appID); loaded {
-			packageNames = append(packageNames, sharedPackage)
-		}
-		if packages, loaded := s.packageManager.PackagesByID(appID); loaded {
-			packageNames = append(packageNames, packages...)
-		}
-		processInfo.AndroidPackageNames = common.Uniq(packageNames)
-	}
+	completePackageNames(processInfo, s.packageManager)
 	return processInfo, nil
+}
+
+// Android applications are forked from zygote, so their executable is
+// app_process and identifies no application.
+func filterProcessPaths(processPaths []string) []string {
+	if !C.IsAndroid {
+		return processPaths
+	}
+	return common.Filter(processPaths, func(processPath string) bool {
+		return !strings.HasPrefix(processPath, "/system/bin/app_process")
+	})
+}
+
+func completePackageNames(info *adapter.ConnectionOwner, packageManager tun.PackageManager) {
+	if packageManager == nil || info.UserId == -1 {
+		return
+	}
+	appID := uint32(info.UserId) % 100000
+	var packageNames []string
+	if sharedPackage, loaded := packageManager.SharedPackageByID(appID); loaded {
+		packageNames = append(packageNames, sharedPackage)
+	}
+	if packages, loaded := packageManager.PackagesByID(appID); loaded {
+		packageNames = append(packageNames, packages...)
+	}
+	info.AndroidPackageNames = common.Uniq(packageNames)
 }
 
 func (s *linuxSearcher) resolveSocketByNetlink(network string, source netip.AddrPort, destination netip.AddrPort) (inode, uid uint32, err error) {
@@ -206,6 +225,39 @@ func buildProcessPaths(uid uint32) (map[uint32]string, error) {
 		}
 	}
 	return processPaths, nil
+}
+
+// Keep the directory open so each readlinkat uses the same procfs entry.
+// Returning false stops this PID only. Other PIDs may share the socket.
+func scanProcessSockets(pid int, buffer []byte, visit func(uint32) bool) error {
+	dir, err := os.Open(filepath.Join(pathProc, strconv.Itoa(pid), "fd"))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	fds, err := dir.Readdirnames(-1)
+	if err != nil {
+		return err
+	}
+	dirFD := int(dir.Fd())
+	for _, fd := range fds {
+		n, err := unix.Readlinkat(dirFD, fd, buffer)
+		if err != nil {
+			continue
+		}
+		if inode, ok := parseSocketInode(buffer[:n]); ok && !visit(inode) {
+			break
+		}
+	}
+	return nil
+}
+
+func readProcessExe(pid int) (string, error) {
+	exePath, err := os.Readlink(filepath.Join(pathProc, strconv.Itoa(pid), "exe"))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(exePath, " (deleted)"), nil
 }
 
 func isIgnorableProcError(err error) bool {

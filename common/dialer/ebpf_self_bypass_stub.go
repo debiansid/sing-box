@@ -1,0 +1,43 @@
+//go:build !with_ebpf || (!linux && !android)
+
+package dialer
+
+import (
+	"context"
+	"net"
+	"net/netip"
+
+	"github.com/sagernet/sing-box/adapter"
+	"github.com/sagernet/sing/common/control"
+	M "github.com/sagernet/sing/common/metadata"
+
+	"github.com/database64128/tfo-go/v2"
+)
+
+func appendEBPFOutboundPortReservation(_ adapter.NetworkManager, controlFunc control.Func, _, _ bool) control.Func {
+	return controlFunc
+}
+
+func (d *DefaultDialer) udpEgressControl() control.Func { return d.udpListener.Control }
+
+func (*DefaultDialer) trackUDPEgressAdd(add udpEgressAddFunc) udpEgressAddFunc { return add }
+
+func (d *DefaultDialer) openUDPWithSelfBypass(addr netip.Addr, base control.Func, open func(netip.Addr, control.Func) error) error {
+	return open(addr, base)
+}
+
+func (d *DefaultDialer) dialWithSelfBypass(ctx context.Context, dialer net.Dialer, network, address string) (net.Conn, error) {
+	return dialer.DialContext(ctx, network, address)
+}
+
+func (d *DefaultDialer) dialSlowWithSelfBypass(dialer *tfo.Dialer, ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
+	return newSlowOpenConn(dialer, ctx, d.netns, network, destination), nil
+}
+
+func RegisterEBPFSelfBypassPacketConn(_ adapter.NetworkManager, _ net.PacketConn) (func(), error) {
+	return nil, nil
+}
+
+func bindEBPFSelfBypassPacketConnLifecycle(_ adapter.NetworkManager, conn net.PacketConn) (net.PacketConn, error) {
+	return conn, nil
+}

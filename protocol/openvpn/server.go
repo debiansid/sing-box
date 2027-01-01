@@ -187,10 +187,14 @@ func (s *ServerEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) e
 		streamListener, err = s.listener.ListenTCP()
 	} else {
 		var listenConfig net.ListenConfig
-		var egressEnabled bool
+		var (
+			egressEnabled bool
+			udpDialer     *dialer.DefaultDialer
+		)
 		listenAddress := s.options.Listen.Build(netip.AddrFrom4([4]byte{127, 0, 0, 1}))
 		if listenAddress.IsUnspecified() && s.options.BindInterface == "" && s.options.RoutingMark == 0 && s.options.NetNs == "" {
-			udpDialer, dialerErr := dialer.NewDefault(s.ctx, option.DialerOptions{
+			var dialerErr error
+			udpDialer, dialerErr = dialer.NewDefault(s.ctx, option.DialerOptions{
 				AbstractDialerOptions: option.AbstractDialerOptions{
 					ReuseAddr:          s.options.ReuseAddr,
 					UDPFragment:        s.options.UDPFragment,
@@ -202,31 +206,32 @@ func (s *ServerEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) e
 			}
 			listenConfig.Control, egressEnabled = udpDialer.UDPListenerControl()
 		}
-		packetConn, err = s.listener.ListenUDPWithConfig(listenConfig)
-		if err == nil {
-			tuneOpenVPNUDPSocket(packetConn)
+		packetConn, err = s.listener.ListenUDPForTransport(listenConfig, func(raw *net.UDPConn) net.PacketConn {
+			tuneOpenVPNUDPSocket(raw)
 			if egressEnabled {
-				udpConn := packetConn.(*net.UDPConn)
 				networkManager := service.FromContext[adapter.NetworkManager](s.ctx)
 				egressPool := tun.NewUDPEgressPool(tun.UDPEgressPoolOptions{
 					Logger:           s.logger,
 					Network:          M.NetworkFromNetAddr(N.NetworkUDP, listenAddress),
-					Control:          listenConfig.Control,
+					Control:          udpDialer.UDPEgressControl(),
 					InterfaceFinder:  networkManager.InterfaceFinder(),
 					InterfaceMonitor: networkManager.InterfaceMonitor(),
 					ExcludeInterface: s.options.Name,
 					IsExempt: func() bool {
 						return networkManager.AutoRedirectOutputMark() != 0
 					},
+					OnMemberCreated: func(conn *net.UDPConn) (func(), error) {
+						return dialer.RegisterEBPFSelfBypassPacketConn(networkManager, conn)
+					},
 				})
-				listenPort := udpConn.LocalAddr().(*net.UDPAddr).AddrPort().Port()
+				listenPort := raw.LocalAddr().(*net.UDPAddr).AddrPort().Port()
 				if egressPool.SetEgressPort(listenPort) {
-					packetConn = &udpEgressPacketConn{tun.NewUDPEgressConn(udpConn, egressPool)}
-				} else {
-					egressPool.Close()
+					return &udpEgressPacketConn{tun.NewUDPEgressConn(raw, egressPool)}
 				}
+				egressPool.Close()
 			}
-		}
+			return raw
+		})
 	}
 	if err != nil {
 		return err

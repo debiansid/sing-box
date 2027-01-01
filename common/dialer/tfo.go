@@ -6,7 +6,6 @@ import (
 	"net"
 	"os"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/sagernet/sing-box/common/listener"
@@ -19,13 +18,15 @@ import (
 )
 
 type slowOpenConn struct {
+	closeAccess sync.Mutex
 	dialer      *tfo.Dialer
+	dialFunc    func(ctx context.Context, network string, address string, payload []byte) (net.Conn, error)
 	ctx         context.Context
 	cancel      context.CancelFunc
 	netns       string
 	network     string
 	destination M.Socksaddr
-	conn        atomic.Pointer[net.TCPConn]
+	conn        common.TypedValue[net.Conn]
 	create      chan struct{}
 	done        chan struct{}
 	access      sync.Mutex
@@ -42,6 +43,10 @@ func DialSlowContext(dialer *tfo.Dialer, ctx context.Context, netns string, netw
 			return dialer.Dialer.DialContext(ctx, network, destination.AddrString())
 		}
 	}
+	return newSlowOpenConn(dialer, ctx, netns, network, destination), nil
+}
+
+func newSlowOpenConn(dialer *tfo.Dialer, ctx context.Context, netns string, network string, destination M.Socksaddr) *slowOpenConn {
 	dialCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	return &slowOpenConn{
 		dialer:      dialer,
@@ -52,7 +57,7 @@ func DialSlowContext(dialer *tfo.Dialer, ctx context.Context, netns string, netw
 		destination: destination,
 		create:      make(chan struct{}),
 		done:        make(chan struct{}),
-	}, nil
+	}
 }
 
 func (c *slowOpenConn) Read(b []byte) (n int, err error) {
@@ -89,32 +94,42 @@ func (c *slowOpenConn) Write(b []byte) (n int, err error) {
 	default:
 	}
 	conn, err := listener.ListenNetworkNamespace[net.Conn](c.ctx, c.netns, func() (net.Conn, error) {
+		if c.dialFunc != nil {
+			return c.dialFunc(c.ctx, c.network, c.destination.String(), b)
+		}
 		return c.dialer.DialContext(c.ctx, c.network, c.destination.String(), b)
 	})
 	if err != nil {
 		c.err = err
 	} else {
+		n = len(b)
+		// Publish the final owner (including any Close wrapper) atomically
+		// with respect to Close. Never hold the lock while closing a socket.
+		c.closeAccess.Lock()
 		select {
 		case <-c.done:
-			conn.Close()
+			c.closeAccess.Unlock()
+			_ = conn.Close()
 			err = os.ErrClosed
 			c.err = err
 		default:
-			c.conn.Store(conn.(*net.TCPConn))
+			c.conn.Store(conn)
+			c.closeAccess.Unlock()
 		}
 	}
-	n = len(b)
 	close(c.create)
 	return
 }
 
 func (c *slowOpenConn) Close() error {
 	c.closeOnce.Do(func() {
+		c.closeAccess.Lock()
 		close(c.done)
-		c.cancel()
 		conn := c.conn.Load()
+		c.closeAccess.Unlock()
+		c.cancel()
 		if conn != nil {
-			conn.Close()
+			_ = conn.Close()
 		}
 	})
 	return nil
@@ -161,7 +176,7 @@ func (c *slowOpenConn) SetWriteDeadline(t time.Time) error {
 }
 
 func (c *slowOpenConn) Upstream() any {
-	return common.PtrOrNil(c.conn.Load())
+	return c.conn.Load()
 }
 
 func (c *slowOpenConn) ReaderReplaceable() bool {
@@ -184,9 +199,15 @@ func (c *slowOpenConn) WriteTo(w io.Writer) (n int64, err error) {
 			if c.err != nil {
 				return 0, c.err
 			}
+			conn = c.conn.Load()
 		case <-c.done:
-			return 0, c.err
+			// Ordinary lazy dials finish an unstarted copy without an error.
+			// A tracked dial must report interruption to its owner.
+			if c.dialFunc == nil {
+				return 0, nil
+			}
+			return 0, os.ErrClosed
 		}
 	}
-	return bufio.Copy(w, c.conn.Load())
+	return bufio.Copy(w, conn)
 }

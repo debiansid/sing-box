@@ -12,6 +12,11 @@ For extended features
 
 - Providers: [中文](./docs/configuration/provider/index.zh.md), [English](./docs/configuration/provider/index.md)
 
+This fork's `ebpf-inbound` branch adds an experimental eBPF inbound for Linux
+and rooted Android. See the [configuration](https://github.com/CHIZI-0618/sing-box.sagernet.org/blob/main/content/docs/configuration/inbound/ebpf.mdx),
+[setup guide](https://github.com/CHIZI-0618/sing-box.sagernet.org/blob/main/content/docs/manual/misc/ebpf.mdx)
+and [integration notes](https://github.com/CHIZI-0618/sing-ebpf/blob/dev/docs/integrations/sing-box.md).
+
 ## License
 
 ```

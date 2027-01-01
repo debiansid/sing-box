@@ -1,0 +1,160 @@
+name: Verify eBPF integration
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/ebpf-verifier.yml'
+      - '.github/check_ebpf.sh'
+      - 'test/go.mod'
+      - 'test/go.sum'
+      - 'adapter/ebpf.go'
+      - 'box.go'
+      - 'box_ebpf_*.go'
+      - 'cmd/sing-box/cmd_api_ebpf.go'
+      - 'cmd/sing-box/cmd_tools_ebpf.go'
+      - 'constant/proxy.go'
+      - 'option/ebpf.go'
+      - 'common/dialer/**'
+      - 'common/listener/**'
+      - 'common/process/**'
+      - 'common/udpio/**'
+      - 'daemon/instance.go'
+      - 'daemon/ebpf_diagnostics.*'
+      - 'daemon/started_service*.go'
+      - 'daemon/started_service.proto'
+      - 'dns/transport/fakeip/store_ebpf.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'include/ebpf*.go'
+      - 'internal/ebpfcleanup/**'
+      - 'internal/ebpfsocket/**'
+      - 'protocol/dns/**'
+      - 'protocol/ebpf/**'
+      - 'protocol/ikev2/server*.go'
+      - 'protocol/openvpn/server*.go'
+      - 'protocol/netbird/environment.go'
+      - 'protocol/tailscale/environment.go'
+      - 'protocol/wireguard/**'
+      - 'release/config/*service'
+      - 'release/config/50-sing-box-ebpf.conf'
+      - 'release/ebpf-systemd.sh'
+      - 'route/rule/static_packet*.go'
+      - 'route/network*.go'
+      - 'route/process*.go'
+      - 'route/packet_sniff_test.go'
+      - 'route/route.go'
+      - 'service/derp/service*.go'
+      - '!**.md'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verifier:
+    name: Linux integration
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Check optional systemd drop-ins
+        run: |
+          set -euo pipefail
+          test -z "$(BUILD_TAGS=without_ebpf bash release/ebpf-systemd.sh)"
+          export BUILD_TAGS=with_quic,with_ebpf,grpcnotrace
+          bash release/ebpf-systemd.sh "$RUNNER_TEMP/root"
+          bash release/ebpf-systemd.sh > "$RUNNER_TEMP/mappings"
+          for unit in sing-box.service sing-box@.service; do
+            dest=/usr/lib/systemd/system/$unit.d/50-sing-box-ebpf.conf
+            grep -Fx "release/config/50-sing-box-ebpf.conf=$dest" "$RUNNER_TEMP/mappings"
+            cmp release/config/50-sing-box-ebpf.conf "$RUNNER_TEMP/root$dest"
+          done
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: 1.27.5
+
+      - name: Check dependency pins, optional builds and upstream changes
+        run: bash .github/check_ebpf.sh
+
+      # Sniffing and UDP session handling must also work without an eBPF inbound.
+      - name: Test non-eBPF integration build
+        run: |
+          go test ./adapter ./common/dialer ./common/listener ./common/process ./common/udpio ./protocol/dns ./daemon ./route
+          go test -tags with_tailscale ./service/derp
+
+      - name: Test sing-box integration
+        run: |
+          go test -tags with_ebpf \
+            ./adapter ./common/dialer ./common/listener ./common/process ./common/udpio ./protocol/dns ./internal/ebpfcleanup ./protocol/ebpf ./protocol/ikev2 ./protocol/openvpn ./route ./route/rule ./daemon ./cmd/sing-box .
+          go test -count=1 -race -tags with_ebpf,with_tailscale ./service/derp
+          go test -run '^$' -tags with_ebpf,with_tailscale,with_wireguard,with_netbird ./protocol/tailscale ./protocol/wireguard ./protocol/netbird
+
+      # sing-ebpf carries the generated objects, verifier checks, map layout
+      # checks and privileged packet-path fixtures. Run them with the exact
+      # module graph selected by sing-box so an API or ABI drift cannot be
+      # hidden by testing the two repositories in isolation.
+      - name: Test sing-ebpf compatibility and object ABI
+        run: |
+          set -euo pipefail
+          sing_ebpf_dir="$(go list -m -f '{{.Dir}}' github.com/CHIZI-0618/sing-ebpf)"
+          sing_ebpf_sing_version="$(awk '$1 == "github.com/sagernet/sing" { print $2; exit }' "$sing_ebpf_dir/go.mod")"
+          selected_sing_version="$(go list -m -f '{{.Version}}' github.com/sagernet/sing)"
+          echo "sing-ebpf requires sing $sing_ebpf_sing_version"
+          echo "sing-box selected sing $selected_sing_version"
+          if [ "$sing_ebpf_sing_version" != "$selected_sing_version" ]; then
+            echo "::notice::sing-ebpf has an older sing requirement; tests use sing-box's selected version"
+          fi
+          go test -tags with_ebpf \
+            github.com/CHIZI-0618/sing-ebpf/... \
+            ./protocol/ebpf
+
+      # sing-ebpf owns verifier, program-run, attachment and packet-path tests.
+      # This repository owns the sing-box integration around that library.
+      # Run this package as root so its namespace and route-conflict tests do
+      # not silently take their unprivileged skip paths.
+      - name: Run privileged sing-box integration tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo env \
+            "PATH=$PATH" \
+            go test -v -count=1 -race \
+              -tags with_ebpf \
+              ./protocol/ebpf ./protocol/ikev2 ./protocol/openvpn 2>&1 | tee verifier.log
+
+      - name: Check UDP assignment lifecycle in isolated namespaces
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -c -race -tags with_ebpf -o "$RUNNER_TEMP/dialer.test" ./common/dialer
+          sudo "$RUNNER_TEMP/dialer.test" -test.v -test.run '^Test(TrackPacketConnRegistersOnlyBoundSocket|OpenUDPRollsBackFailedBind|PeerUDPListener|UDPEgressMemberLifecycle|UDPEgressReclaimsFailedAndRemovedMembers|DefaultDialerLazyTFOSelfBypassLifecycle)$' \
+            2>&1 | tee -a verifier.log
+          go test -c -race -tags with_ebpf,ebpf_integration -o "$RUNNER_TEMP/ebpf.test" ./protocol/ebpf
+          sudo env SING_EBPF_INTEGRATION=1 unshare -n "$RUNNER_TEMP/ebpf.test" \
+            -test.v -test.run '^TestTCUDP(BindingRepublication|AliasHandover|NetworkHandover|ConnectedPortReuse)$' \
+            2>&1 | tee -a verifier.log
+
+      - name: Sample process resolution and established UDP bindings
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -c -tags with_ebpf,ebpf_integration -o "$RUNNER_TEMP/ingress.test" ./protocol/ebpf
+          go test -tags with_ebpf -run '^$' -bench '^BenchmarkProcessPathResolution$' \
+            -count=8 -benchtime=200ms -benchmem ./common/process | tee -a verifier.log
+          sudo env SING_EBPF_INTEGRATION=1 unshare -n "$RUNNER_TEMP/ingress.test" \
+            -test.run '^$' -test.bench '^Benchmark(TCUDPPrepare|TCProcessInfo|DestinationRefresh)$' \
+            -test.count=8 -test.benchtime=200ms -test.benchmem | tee -a verifier.log
+
+      - name: Upload verifier log
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ebpf-verifier
+          path: verifier.log
+          if-no-files-found: warn
+          retention-days: 14

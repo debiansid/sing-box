@@ -211,6 +211,9 @@ func NewDefault(ctx context.Context, options option.DialerOptions) (*DefaultDial
 		dialer.Control = control.Append(dialer.Control, control.DisableUDPFragment())
 		listener.Control = control.Append(listener.Control, control.DisableUDPFragment())
 	}
+	if networkManager != nil && !options.BindAddressNoPort && options.NetNs == "" {
+		dialer.Control = appendEBPFOutboundPortReservation(networkManager, dialer.Control, options.Inet4BindAddress == nil, options.Inet6BindAddress == nil)
+	}
 	var (
 		dialer4    = dialer
 		udpDialer4 = dialer
@@ -305,19 +308,27 @@ func (d *DefaultDialer) DialContext(ctx context.Context, network string, address
 			}
 		}
 		conn, err := listener.ListenNetworkNamespace[net.Conn](ctx, d.netns, func() (net.Conn, error) {
-			switch N.NetworkName(network) {
+			networkName := N.NetworkName(network)
+			switch networkName {
 			case N.NetworkUDP:
 				if !address.IsIPv6() {
-					return d.udpDialer4.DialContext(ctx, network, address.String())
+					return d.dialWithSelfBypass(ctx, d.udpDialer4, network, address.String())
 				} else {
-					return d.udpDialer6.DialContext(ctx, network, address.String())
+					return d.dialWithSelfBypass(ctx, d.udpDialer6, network, address.String())
 				}
 			}
-			if !address.IsIPv6() {
-				return DialSlowContext(&d.dialer4, ctx, d.netns, network, address)
-			} else {
-				return DialSlowContext(&d.dialer6, ctx, d.netns, network, address)
+			tfoDialer := &d.dialer4
+			if address.IsIPv6() {
+				tfoDialer = &d.dialer6
 			}
+			if networkName == N.NetworkTCP && !tfoDialer.DisableTFO {
+				return d.dialSlowWithSelfBypass(tfoDialer, ctx, network, address)
+			}
+			addressString := address.AddrString()
+			if networkName == N.NetworkTCP {
+				addressString = address.String()
+			}
+			return d.dialWithSelfBypass(ctx, tfoDialer.Dialer, network, addressString)
 		})
 		return d.trackConn(ctx, address, conn, err)
 	} else {
@@ -472,11 +483,17 @@ func (d *DefaultDialer) UDPListenerControl() (control.Func, bool) {
 	return listenerControl, egressEnabled
 }
 
+func (d *DefaultDialer) UDPEgressControl() control.Func {
+	return d.udpEgressControl()
+}
+
+type udpEgressAddFunc = func(int, netip.Prefix, control.Func) (func(), error)
+
 func (d *DefaultDialer) trackConn(ctx context.Context, destination M.Socksaddr, conn net.Conn, err error) (net.Conn, error) {
 	if err != nil {
 		return conn, err
 	}
-	if nativeConn, isUDPConn := conn.(*net.UDPConn); isUDPConn {
+	if nativeConn, isUDPConn := common.Cast[*net.UDPConn](conn); isUDPConn {
 		var rawConn syscall.RawConn
 		rawConn, err = nativeConn.SyscallConn()
 		if err != nil {
@@ -515,6 +532,12 @@ func (d *DefaultDialer) trackPacketConn(ctx context.Context, destination M.Socks
 	if err != nil {
 		return conn, err
 	}
+	bound, err := bindEBPFSelfBypassPacketConnLifecycle(d.networkManager, conn)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	conn = bound
 	if d.connectionManager != nil {
 		conn = d.connectionManager.TrackPacketConn(conn)
 	}

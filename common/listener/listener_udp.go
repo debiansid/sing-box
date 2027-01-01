@@ -26,8 +26,19 @@ func (l *Listener) ListenUDP() (net.PacketConn, error) {
 }
 
 func (l *Listener) ListenUDPWithConfig(listenConfig net.ListenConfig) (net.PacketConn, error) {
+	_, err := l.ListenUDPForTransport(listenConfig, nil)
+	if err != nil {
+		return nil, err
+	}
+	return l.udpConn, nil
+}
+
+// ListenUDPForTransport shares the transport's Close with the listener.
+// ListenUDPWithConfig keeps returning the raw socket for OOB and QUIC.
+func (l *Listener) ListenUDPForTransport(listenConfig net.ListenConfig, wrap func(*net.UDPConn) net.PacketConn) (net.PacketConn, error) {
 	bindAddr := M.SocksaddrFrom(l.listenOptions.Listen.Build(netip.AddrFrom4([4]byte{127, 0, 0, 1})), l.listenOptions.ListenPort)
 	var followInterface func(conn syscall.Conn)
+	listenConfig.Control = control.Append(listenConfig.Control, l.socketControl)
 	if l.listenOptions.BindInterface != "" {
 		var bindFunc control.Func
 		bindFunc, followInterface = l.followBindInterface()
@@ -63,13 +74,17 @@ func (l *Listener) ListenUDPWithConfig(listenConfig net.ListenConfig) (net.Packe
 	if err != nil {
 		return nil, err
 	}
-	l.udpConn = udpConn.(*net.UDPConn)
-	l.udpAddr = bindAddr
+	owner, err := l.adoptUDP(udpConn.(*net.UDPConn), bindAddr, wrap)
+	if err != nil {
+		return nil, err
+	}
 	if followInterface != nil {
 		followInterface(l.udpConn)
 	}
-	l.logger.Info("udp server started at ", udpConn.LocalAddr())
-	return udpConn, err
+	if !l.disableLog {
+		l.logger.Info("udp server started at ", udpConn.LocalAddr())
+	}
+	return owner, nil
 }
 
 func (l *Listener) DialContext(dialer net.Dialer, ctx context.Context, network string, address string) (net.Conn, error) {
@@ -112,7 +127,11 @@ func (l *Listener) PacketWriter() N.PacketWriter {
 
 func (l *Listener) loopUDPIn() {
 	defer close(l.packetOutboundClosed)
-	if l.oobPacketHandler == nil {
+	if l.oobPacketHandler != nil {
+		if l.tryOOBPacketBatch() {
+			return
+		}
+	} else {
 		if batchHandler, isBatchHandler := l.packetHandler.(adapter.PacketBatchHandler); isBatchHandler {
 			packetConn := sBufio.NewPacketConn(l.udpConn)
 			if readWaiter, created := sBufio.CreatePacketBatchReadWaiter(packetConn); created {
@@ -147,7 +166,7 @@ func (l *Listener) loopUDPIn() {
 				if l.shutdown.Load() && E.IsClosed(err) {
 					return
 				}
-				l.udpConn.Close()
+				l.udpOwner.Close()
 				l.logger.Error("udp listener closed: ", err)
 				return
 			}
@@ -174,7 +193,7 @@ func (l *Listener) loopUDPIn() {
 				if l.shutdown.Load() && E.IsClosed(err) {
 					return
 				}
-				l.udpConn.Close()
+				l.udpOwner.Close()
 				l.logger.Error("udp listener closed: ", err)
 				return
 			}
@@ -201,7 +220,7 @@ func (l *Listener) loopUDPInBatch(handler adapter.PacketBatchHandler, readWaiter
 			if l.shutdown.Load() && E.IsClosed(err) {
 				return
 			}
-			l.udpConn.Close()
+			l.udpOwner.Close()
 			l.logger.Error("udp listener closed: ", err)
 			return
 		}
